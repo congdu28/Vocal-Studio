@@ -573,7 +573,7 @@ export function buildVideoFilterGraph(
   } else if (hasMaxBound && options.maxScaleBound) {
     const bound = Math.max(64, Math.floor(options.maxScaleBound / 2) * 2);
     chains.push(
-      `[${cur}]scale=w='if(gt(iw,ih),min(${bound},iw),-2)':h='if(gt(iw,ih),-2,min(${bound},ih))',setsar=1[vid_framed]`
+      `[${cur}]scale=w='if(gt(iw,ih),trunc(min(${bound},iw)/2)*2,-2)':h='if(gt(iw,ih),-2,trunc(min(${bound},ih)/2)*2)',setsar=1[vid_framed]`
     );
     cur = 'vid_framed';
   }

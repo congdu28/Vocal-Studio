@@ -21,6 +21,8 @@ export interface ExportQualitySummary {
 export interface ExportQualitySummaryOptions {
   aspectRatio?: VideoAspectRatio;
   speed?: number;
+  willStreamCopy?: boolean;
+  sourceSizeBytes?: number;
 }
 
 const BITRATE_BPS: Record<OutputFormat, Record<ExportQuality, number>> = {
@@ -76,7 +78,7 @@ const SPEC_LABELS: Record<OutputFormat, Record<ExportQuality, string>> = {
     compact: '720p · 2.5 Mbps · AAC 128k',
     standard: '1080p · 5 Mbps · AAC 192k',
     high: '1080p HQ · 8 Mbps · AAC 256k',
-    master: 'Gốc (4K+) · AAC 320k',
+    master: 'Gốc (4K+) · 12 Mbps · AAC 320k',
   },
   visualizer: {
     compact: '720×1280 · 24fps · AAC 128k',
@@ -106,6 +108,18 @@ export function getExportQualitySummary(
 ): ExportQualitySummary {
   const safeSpeed = Math.max(0.5, Math.min(2, Number(options.speed) || 1));
   const effectiveDuration = durationSec > 0 ? durationSec / safeSpeed : 0;
+
+  if (format === 'mp4' && quality === 'master' && options.willStreamCopy) {
+    const specText = 'Giữ hình gốc (Copy nhanh) · AAC 320k';
+    const estimatedBytes =
+      options.sourceSizeBytes && options.sourceSizeBytes > 0
+        ? Math.round(options.sourceSizeBytes)
+        : effectiveDuration > 0
+          ? Math.round((BITRATE_BPS.mp4.master / 8) * effectiveDuration)
+          : null;
+    return { specText, estimatedBytes };
+  }
+
   let specText = SPEC_LABELS[format][quality];
 
   if (format === 'mp4' && options.aspectRatio && options.aspectRatio !== 'original') {

@@ -474,6 +474,10 @@ async function renderFull({
   const wavCodec = quality === 'high' || quality === 'master' ? 'pcm_s24le' : 'pcm_s16le';
   const wavRate = quality === 'standard' || quality === 'master' ? '48000' : '44100';
   const crf = quality === 'compact' ? '26' : quality === 'standard' ? '22' : quality === 'high' ? '19' : '17';
+  const maxRate =
+    quality === 'compact' ? '2500k' : quality === 'standard' ? '5M' : quality === 'high' ? '8M' : '12M';
+  const bufSize =
+    quality === 'compact' ? '5000k' : quality === 'standard' ? '10M' : quality === 'high' ? '16M' : '24M';
   const maxDim = Math.max(probe.width || 0, probe.height || 0);
 
   const params = normalizeParams(rawParams);
@@ -486,7 +490,7 @@ async function renderFull({
 
   const hasTrim = params.trimStart > 0 || (params.trimEnd > 0 && params.trimEnd < (probe.duration || Infinity));
   const videoHasEdits = hasActiveVideoEdits(params.video);
-  // Chỉ stream-copy khi codec gốc tương thích chuẩn MP4, không trim, không chỉnh video, và phù hợp chất lượng
+  // Chỉ stream-copy khi chọn chất lượng Master, codec gốc tương thích MP4, không trim và không chỉnh video
   const mp4CopySafeCodecs = ['h264', 'hevc', 'mpeg4'];
   const isCopySafe = mp4CopySafeCodecs.includes((probe.videoCodec || '').toLowerCase());
   const canCopyVideo =
@@ -494,14 +498,18 @@ async function renderFull({
     !hasTrim &&
     !videoHasEdits &&
     isCopySafe &&
-    quality !== 'compact' &&
-    (quality === 'master' || maxDim <= 1920);
+    quality === 'master';
+  const hasOddDims =
+    (probe.width > 0 && probe.width % 2 !== 0) ||
+    (probe.height > 0 && probe.height % 2 !== 0);
   const needsScale =
     canOutputVideo &&
     !canCopyVideo &&
     ((quality === 'compact' && maxDim > 1280) ||
-      ((quality === 'standard' || quality === 'high') && maxDim > 1920));
-  const scaleBound = quality === 'compact' ? 1280 : 1920;
+      ((quality === 'standard' || quality === 'high') && maxDim > 1920) ||
+      hasOddDims);
+  const scaleBound =
+    quality === 'compact' ? 1280 : quality === 'master' ? Math.max(2, maxDim) : 1920;
   const targetDims = resolveVideoOutputDimensions(
     params.video.aspectRatio,
     quality,
@@ -629,7 +637,14 @@ async function renderFull({
       }
 
       if (!canCopyVideo) {
-        args.push('-c:v', 'libx264', '-preset', 'veryfast', '-crf', crf, '-pix_fmt', 'yuv420p');
+        args.push(
+          '-c:v', 'libx264',
+          '-preset', 'veryfast',
+          '-crf', crf,
+          '-maxrate', maxRate,
+          '-bufsize', bufSize,
+          '-pix_fmt', 'yuv420p'
+        );
       } else {
         args.push('-c:v', 'copy');
       }

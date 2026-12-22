@@ -625,6 +625,59 @@ async function runTests() {
     assert.strictEqual(leftoverAss.length, 0, `Expected zero leftover .ass files, found: ${leftoverAss.join(', ')}`);
     console.log(`   OK: viz text ${vizTxtProbe.width}x${vizTxtProbe.height}, preview-frame text ${frameTxtJson.width}x${frameTxtJson.height} (${frameTxtBuf.length}B), 0 leftover .ass`);
 
+    // Test 18: High-bitrate 1080p MP4 — only master stream-copies; compact & standard re-encode
+    console.log('19. Testing quality control (high-bitrate 1080p: compact vs standard vs master)...');
+    const highBitrateVideo = path.join(TMP_TEST_DIR, 'high_bitrate_1080p.mp4');
+    const rHb = spawnSync(
+      ffmpegPath,
+      [
+        '-y',
+        '-f', 'lavfi', '-i', 'testsrc2=size=1920x1080:rate=30:duration=3',
+        '-f', 'lavfi', '-i', 'sine=frequency=440:duration=3',
+        '-vf', 'noise=alls=35:allf=t',
+        '-c:v', 'libx264', '-preset', 'ultrafast',
+        '-b:v', '14M', '-minrate', '12M', '-maxrate', '16M', '-bufsize', '16M',
+        '-pix_fmt', 'yuv420p',
+        '-c:a', 'aac', '-b:a', '192k',
+        '-t', '3',
+        highBitrateVideo,
+      ],
+      { encoding: 'utf8' }
+    );
+    if (rHb.status !== 0) throw new Error(`Create highBitrateVideo failed: ${rHb.stderr}`);
+    const hbSrcSize = fs.statSync(highBitrateVideo).size;
+    assert(hbSrcSize > 3_500_000, `Expected high-bitrate fixture > 3.5MB, got ${hbSrcSize}B`);
+    const hbBytes = fs.readFileSync(highBitrateVideo);
+
+    const hbResults = {};
+    for (const q of ['compact', 'standard', 'master']) {
+      const hf = new FormData();
+      hf.append('media', new Blob([hbBytes], { type: 'video/mp4' }), 'high_bitrate_1080p.mp4');
+      hf.append('outputFormat', 'mp4');
+      hf.append('quality', q);
+      hf.append('params', JSON.stringify({ presetId: 'ballad' }));
+      const hr = await fetch(`${baseUrl}/api/render`, { method: 'POST', body: hf });
+      const hj = await hr.json();
+      assert.strictEqual(hr.status, 200, `high-bitrate ${q} render failed: ${JSON.stringify(hj)}`);
+      const hp = await probeMedia(path.resolve(__dirname, '../tmp', hj.filename));
+      createdFiles.push(hj.filename);
+      hbResults[q] = { sizeBytes: hj.sizeBytes, width: hp.width, height: hp.height };
+    }
+
+    assert.strictEqual(hbResults.compact.width, 1280, `compact expected width 1280, got ${hbResults.compact.width}`);
+    assert.strictEqual(hbResults.compact.height, 720, `compact expected height 720, got ${hbResults.compact.height}`);
+    assert(hbResults.compact.sizeBytes < hbSrcSize * 0.45, `compact (${hbResults.compact.sizeBytes}B) should be <45% of src (${hbSrcSize}B)`);
+
+    assert.strictEqual(hbResults.standard.width, 1920, `standard expected width 1920, got ${hbResults.standard.width}`);
+    assert.strictEqual(hbResults.standard.height, 1080, `standard expected height 1080, got ${hbResults.standard.height}`);
+    assert(hbResults.standard.sizeBytes < hbSrcSize * 0.65, `standard (${hbResults.standard.sizeBytes}B) should be re-encoded <65% of src (${hbSrcSize}B)`);
+
+    assert.strictEqual(hbResults.master.width, 1920, `master expected width 1920, got ${hbResults.master.width}`);
+    assert.strictEqual(hbResults.master.height, 1080, `master expected height 1080, got ${hbResults.master.height}`);
+    assert(hbResults.master.sizeBytes > hbSrcSize * 0.85, `master (${hbResults.master.sizeBytes}B) should be stream-copied >85% of src (${hbSrcSize}B)`);
+    assert(hbResults.master.sizeBytes > hbResults.standard.sizeBytes * 1.4, `master (${hbResults.master.sizeBytes}B) should be >1.4x standard (${hbResults.standard.sizeBytes}B)`);
+    console.log(`   OK: src=${hbSrcSize}B, compact=${hbResults.compact.sizeBytes}B (1280x720), standard=${hbResults.standard.sizeBytes}B (1920x1080), master=${hbResults.master.sizeBytes}B (1920x1080)`);
+
     console.log('');
     console.log('✅ ALL V2.4 SERVER TESTS PASSED!');
   } finally {

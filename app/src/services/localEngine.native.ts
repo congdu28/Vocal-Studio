@@ -586,14 +586,18 @@ export async function localRender(options: {
     !hasTrim &&
     !videoHasEdits &&
     isCopySafe &&
-    quality !== 'compact' &&
-    (quality === 'master' || maxDim <= 1920);
+    quality === 'master';
+  const hasOddDims =
+    (probe.width > 0 && probe.width % 2 !== 0) ||
+    (probe.height > 0 && probe.height % 2 !== 0);
   const needsScale =
     canOutputVideo &&
     !canCopyVideo &&
     ((quality === 'compact' && maxDim > 1280) ||
-      ((quality === 'standard' || quality === 'high') && maxDim > 1920));
-  const scaleBound = quality === 'compact' ? 1280 : 1920;
+      ((quality === 'standard' || quality === 'high') && maxDim > 1920) ||
+      hasOddDims);
+  const scaleBound =
+    quality === 'compact' ? 1280 : quality === 'master' ? Math.max(2, maxDim) : 1920;
   const targetDims = resolveVideoOutputDimensions(
     params.video.aspectRatio,
     quality,
@@ -751,7 +755,7 @@ export async function localRender(options: {
         } else if (encoder === 'libopenh264') {
           args.push('-c:v', 'libopenh264', '-pix_fmt', 'yuv420p', '-b:v', videoBitrate);
         } else {
-          args.push('-c:v', encoder, '-pix_fmt', 'yuv420p', '-q:v', quality === 'compact' ? '7' : '4');
+          args.push('-c:v', encoder, '-pix_fmt', 'yuv420p', '-b:v', videoBitrate);
         }
 
         args.push(

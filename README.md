@@ -1,4 +1,4 @@
-# 🎤 Vocal Studio (v2.4)
+# 🎤 Vocal Studio (v2.4.1)
 
 Ứng dụng tối ưu giọng hát karaoke & chỉnh sửa video chuẩn phòng thu cho **Android (100% Offline trên điện thoại, KHÔNG cần máy tính!)**, đồng thời hỗ trợ **Web** và **Máy chủ PC tùy chọn** (cho AI Python `demucs`).
 
@@ -6,9 +6,9 @@
 
 ---
 
-## ✨ Tính năng nổi bật (v2.0 – v2.4)
+## ✨ Tính năng nổi bật (v2.0 – v2.4.1)
 
-### 🎬 Chỉnh sửa Video Offline (mới ở `v2.4`)
+### 🎬 Chỉnh sửa Video Offline (`v2.4` – `v2.4.1`)
 - **Đa tỉ lệ khung hình (`Gốc / 9:16 / 16:9 / 1:1 / 4:5 / 3:4`)** cho cả **MP4 Video** và **Video Sóng Âm**, kèm 3 kiểu lấp khung: **Lấp đầy (Crop)**, **Nền mờ (Blur Fill)** và **Viền đen (Fit/Pad)**.
 - **Thêm chữ tiếng Việt nhiều lớp (`libass`, tối đa 12 lớp)**: kéo thả trực tiếp trên khung video, 5 kiểu chữ (*Cơ bản, Nền kính, Karaoke, Điện ảnh, Nổi bật*), chỉnh cỡ chữ/màu/nền/viền/đậm/nghiêng, hẹn giờ hiện/ẩn từng lớp và hiệu ứng mờ dần — hỗ trợ cả MP4 & Video Sóng Âm.
 - **Chỉnh tốc độ (`0.5× – 2.0×`)**: đồng bộ tốc độ xem trước & xuất file, tùy chọn **Giữ cao độ giọng** hoặc chế độ **Slowed / Nightcore**.
@@ -16,6 +16,7 @@
   - 8 bộ lọc sẵn: *Gốc, Sống động, Ấm áp, Mát lạnh, Điện ảnh, Cổ điển, Đen trắng, Mờ phim*.
   - 6 thanh trượt: **Độ sáng, Tương phản, Bão hòa, Nhiệt độ màu, Độ nét, Viền tối (Vignette)**.
   - Nút **Màu & Chữ thật (FFmpeg)** kết xuất tức thì 1 khung hình chuẩn màu & chữ để kiểm tra trước khi xuất.
+- **Chất lượng xuất MP4 đúng mức đã chọn (`v2.4.1`)**: *Nhẹ / Chuẩn / Cao* luôn nén đúng độ phân giải và bitrate; chỉ *Master* mới copy thẳng luồng gốc khi không cắt/chỉnh hình ảnh.
 - Chế độ **Giọng hát | Video** gọn nhẹ ngay trong bảng chỉnh **Soft Glass / Liquid Glass**.
 
 ### 🎙️ Âm thanh Studio Realtime & Xuất đa chất lượng (`v2.1` – `v2.3`)
@@ -29,7 +30,7 @@
 
 ## 📲 Cài đặt ứng dụng Android (APK)
 
-1. Mở [**Releases**](https://github.com/congdu28/Vocal-Studio/releases) → tải **`Vocal-Studio-v2.4-arm64.apk`** (hoặc bấm **Cập nhật** trực tiếp trong ứng dụng).
+1. Mở [**Releases**](https://github.com/congdu28/Vocal-Studio/releases) → tải **`Vocal-Studio-v2.4.1-arm64.apk`** (hoặc bấm **Cập nhật** trực tiếp trong ứng dụng).
 2. Mở file APK trên điện thoại Android để cài đặt (cho phép cài từ nguồn này nếu được hỏi).
 3. Mở app lên là dùng **ngay lập tức hoàn toàn Offline** — không cần cấu hình IP!
 

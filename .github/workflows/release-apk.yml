@@ -134,7 +134,8 @@ jobs:
             2. Mở file APK trên điện thoại Android để cài đặt (cho phép cài từ nguồn này nếu được hỏi).
             3. Chọn video quay hát hoặc file ghi âm bất kỳ — mọi thao tác xử lý âm thanh/video chạy trực tiếp trên máy bằng FFmpeg 9.0.2!
 
-            ### Điểm mới nổi bật ở bản v2.4
+            ### Điểm mới nổi bật ở bản v2.4.1
+            - **Chất lượng xuất MP4 đúng mức đã chọn:** các mức **Nhẹ (720p · 2.5 Mbps)**, **Chuẩn (1080p · 5 Mbps)** và **Cao (1080p HQ · 8 Mbps)** luôn nén đúng độ phân giải và bitrate hiển thị; chỉ mức **Master** mới copy thẳng luồng hình gốc không giảm nét (**Giữ hình gốc (Copy nhanh) · AAC 320k**) khi không cắt/chỉnh hình ảnh
             - **Chọn tỉ lệ khung hình khi xuất video (`Gốc / 9:16 / 16:9 / 1:1 / 4:5 / 3:4`)** cho cả **MP4 Video** và **Video Sóng Âm**:
               - 3 kiểu lấp khung chuyên nghiệp: **Lấp đầy (Crop)**, **Nền mờ (Blur Fill)** và **Viền đen (Fit/Pad)**
               - Đồng bộ trực tiếp giữa bảng chỉnh Studio, khung xem trước và hộp thoại Xuất file

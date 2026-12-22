@@ -20,6 +20,7 @@ import {
   formatSpeed,
   getVideoFilterPreset,
   hasActiveColorEdits,
+  hasActiveVideoEdits,
 } from '../constants/videoEdit';
 import {
   ExportQuality,
@@ -119,6 +120,13 @@ export function ExportSheet({
     trimEndSec > trimStartSec
       ? trimEndSec - trimStartSec
       : Math.max(0, durationSec - trimStartSec);
+  const hasTrim =
+    trimStartSec > 0 || (trimEndSec > 0 && trimEndSec < (durationSec || Infinity));
+  const willStreamCopy =
+    isMp4 &&
+    exportQuality === 'master' &&
+    !hasTrim &&
+    !hasActiveVideoEdits(videoParams);
   const qualitySummary = getExportQualitySummary(
     outputFormat,
     exportQuality,
@@ -126,6 +134,8 @@ export function ExportSheet({
     {
       aspectRatio: isViz ? effVizRatio : videoParams.aspectRatio,
       speed: videoParams.speed,
+      willStreamCopy,
+      sourceSizeBytes: media?.size,
     }
   );
 
