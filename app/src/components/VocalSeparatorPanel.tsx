@@ -3,7 +3,7 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-nati
 import { Ionicons } from '@expo/vector-icons';
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { COLORS, RADIUS, SQUIRCLE, TOUCH, TYPE } from '../constants/theme';
-import { AiCapabilities, SelectedMedia, SeparateResponse } from '../types/studio';
+import { AiCapabilities, EngineMode, SelectedMedia, SeparateResponse } from '../types/studio';
 import { requestSeparate, saveOrShareFile } from '../services/api';
 import { formatBytes, formatSeconds } from '../utils/format';
 import { MediaPickerCard } from './MediaPickerCard';
@@ -117,6 +117,7 @@ function StemCard({
 }
 
 interface VocalSeparatorPanelProps {
+  engineMode: EngineMode;
   serverUrl: string;
   aiCapabilities?: AiCapabilities;
   onUseVocal: (vocal: SelectedMedia) => void;
@@ -124,6 +125,7 @@ interface VocalSeparatorPanelProps {
 }
 
 export function VocalSeparatorPanel({
+  engineMode,
   serverUrl,
   aiCapabilities,
   onUseVocal,
@@ -135,9 +137,11 @@ export function VocalSeparatorPanel({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const engineLabel =
-    aiCapabilities?.vocalSeparation === 'demucs'
-      ? 'AI Demucs'
-      : 'Smart Studio DSP';
+    engineMode === 'local'
+      ? 'Offline DSP (Trên máy)'
+      : aiCapabilities?.vocalSeparation === 'demucs'
+        ? 'AI Demucs'
+        : 'Smart Studio DSP';
 
   const handleSeparate = async () => {
     if (!source) {
@@ -149,6 +153,7 @@ export function VocalSeparatorPanel({
     setResult(null);
     try {
       const res = await requestSeparate({
+        engineMode,
         serverUrl,
         media: source,
         outputFormat: 'mp3',

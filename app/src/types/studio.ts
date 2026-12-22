@@ -1,5 +1,6 @@
 export type StudioTab = 'studio' | 'record' | 'separate' | 'settings';
 export type StudioMode = 'single' | 'mix';
+export type EngineMode = 'local' | 'server';
 export type OutputFormat = 'mp4' | 'mp3' | 'wav';
 
 export interface StudioParams {

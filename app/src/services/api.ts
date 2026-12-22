@@ -3,6 +3,7 @@ import { Platform } from 'react-native';
 import { File as ExpoFile, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import {
+  EngineMode,
   HealthResponse,
   OutputFormat,
   PreviewResponse,
@@ -12,8 +13,43 @@ import {
   SeparateResponse,
   StudioParams,
 } from '../types/studio';
+import {
+  isLocalEngineSupported,
+  localPreview,
+  localProbe,
+  localRender,
+  localSeparate,
+} from './localEngine';
 
 const STORAGE_KEY_SERVER_URL = '@vocal_studio_server_url';
+const STORAGE_KEY_ENGINE_MODE = '@vocal_studio_engine_mode';
+
+export { isLocalEngineSupported, getLocalEngineVersion } from './localEngine';
+
+export function getDefaultEngineMode(): EngineMode {
+  return isLocalEngineSupported ? 'local' : 'server';
+}
+
+export async function loadSavedEngineMode(): Promise<EngineMode> {
+  if (!isLocalEngineSupported) return 'server';
+  try {
+    const saved = await AsyncStorage.getItem(STORAGE_KEY_ENGINE_MODE);
+    if (saved === 'server' || saved === 'local') return saved;
+  } catch {
+    // ignore
+  }
+  return 'local';
+}
+
+export async function saveEngineMode(mode: EngineMode): Promise<EngineMode> {
+  const effective: EngineMode = isLocalEngineSupported ? mode : 'server';
+  try {
+    await AsyncStorage.setItem(STORAGE_KEY_ENGINE_MODE, effective);
+  } catch {
+    // ignore
+  }
+  return effective;
+}
 
 export function getDefaultServerUrl(): string {
   if (Platform.OS === 'web' && typeof window !== 'undefined') {
@@ -65,8 +101,6 @@ async function appendMediaToFormData(
   }
 
   let localUri = media.uri;
-  // Nếu file đang là URL remote (ví dụ từ tab Tách Giọng AI -> Đưa vào Studio),
-  // tải về cache để native XMLHttpRequest/RCTNetworking stream trực tiếp từ file://
   if (/^https?:\/\//i.test(localUri)) {
     const safeName = (media.name || `media_${Date.now()}.mp3`).replace(/[^a-zA-Z0-9._-]/g, '_');
     const destFile = new ExpoFile(Paths.cache, `upload_${safeName}`);
@@ -101,48 +135,34 @@ async function parseJsonOrThrow(res: Response) {
   return parseJsonResponseText(text, res.status);
 }
 
-/**
- * Gửi multipart/form-data chứa file video/audio.
- * - Web: dùng fetch chuẩn trình duyệt.
- * - Native (Android / iOS): dùng XMLHttpRequest để React Native RCTNetworking/OkHttp
- *   stream trực tiếp từ URI file:// hoặc content:// (tránh lỗi "Unsupported FormDataPart implementation"
- *   của expo/fetch trong Expo SDK 58 và tránh load video lớn vào RAM JS).
- */
 async function postMultipartJson<T = any>(url: string, formData: FormData): Promise<T> {
   if (Platform.OS === 'web') {
-    const res = await fetch(url, {
-      method: 'POST',
-      body: formData,
-    });
+    const res = await fetch(url, { method: 'POST', body: formData });
     return await parseJsonOrThrow(res);
   }
 
   return await new Promise<T>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', url);
-    xhr.timeout = 10 * 60 * 1000; // 10 phút cho video dài
+    xhr.timeout = 10 * 60 * 1000;
 
     xhr.onload = () => {
       try {
-        const data = parseJsonResponseText(xhr.responseText || '', xhr.status);
-        resolve(data as T);
+        resolve(parseJsonResponseText(xhr.responseText || '', xhr.status) as T);
       } catch (err) {
         reject(err);
       }
     };
-
     xhr.onerror = () => {
       reject(
         new Error(
-          'Không kết nối được máy chủ FFmpeg. Hãy kiểm tra lại địa chỉ IP trong Cài đặt và đảm bảo máy tính đang chạy "npm start".'
+          'Không kết nối được máy chủ PC. Bạn có thể chuyển sang chế độ "Trên điện thoại (Offline)" trong Cài đặt.'
         )
       );
     };
-
     xhr.ontimeout = () => {
       reject(new Error('Hết thời gian chờ khi tải file lên máy chủ. Vui lòng thử lại.'));
     };
-
     xhr.send(formData);
   });
 }
@@ -152,9 +172,7 @@ export async function checkHealth(baseUrl: string): Promise<HealthResponse> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 5000);
   try {
-    const res = await fetch(`${clean}/api/health`, {
-      signal: controller.signal,
-    });
+    const res = await fetch(`${clean}/api/health`, { signal: controller.signal });
     return await parseJsonOrThrow(res);
   } finally {
     clearTimeout(timeout);
@@ -162,21 +180,33 @@ export async function checkHealth(baseUrl: string): Promise<HealthResponse> {
 }
 
 export async function requestProbe(options: {
+  engineMode?: EngineMode;
   serverUrl: string;
   media: SelectedMedia;
 }): Promise<ProbeResponse> {
+  const mode = options.engineMode ?? getDefaultEngineMode();
+  if (mode === 'local' && isLocalEngineSupported) {
+    return await localProbe(options.media);
+  }
   const clean = options.serverUrl.trim().replace(/\/+$/, '');
   const formData = new FormData();
   await appendMediaToFormData(formData, 'media', options.media);
-
   return await postMultipartJson<ProbeResponse>(`${clean}/api/probe`, formData);
 }
 
 export async function requestSeparate(options: {
+  engineMode?: EngineMode;
   serverUrl: string;
   media: SelectedMedia;
   outputFormat?: 'mp3' | 'wav';
 }): Promise<SeparateResponse> {
+  const mode = options.engineMode ?? getDefaultEngineMode();
+  if (mode === 'local' && isLocalEngineSupported) {
+    return await localSeparate({
+      media: options.media,
+      outputFormat: options.outputFormat,
+    });
+  }
   const clean = options.serverUrl.trim().replace(/\/+$/, '');
   const formData = new FormData();
   await appendMediaToFormData(formData, 'media', options.media);
@@ -191,6 +221,7 @@ export async function requestSeparate(options: {
 }
 
 export async function requestPreview(options: {
+  engineMode?: EngineMode;
   serverUrl: string;
   media: SelectedMedia;
   beat?: SelectedMedia | null;
@@ -198,12 +229,20 @@ export async function requestPreview(options: {
   previewStart: number;
   previewDuration?: number;
 }): Promise<PreviewResponse> {
+  const mode = options.engineMode ?? getDefaultEngineMode();
+  if (mode === 'local' && isLocalEngineSupported) {
+    return await localPreview({
+      media: options.media,
+      beat: options.beat,
+      params: options.params,
+      previewStart: options.previewStart,
+      previewDuration: options.previewDuration,
+    });
+  }
   const clean = options.serverUrl.trim().replace(/\/+$/, '');
   const formData = new FormData();
   await appendMediaToFormData(formData, 'media', options.media);
-  if (options.beat) {
-    await appendMediaToFormData(formData, 'beat', options.beat);
-  }
+  if (options.beat) await appendMediaToFormData(formData, 'beat', options.beat);
   formData.append('params', JSON.stringify(options.params));
   formData.append('previewStart', String(options.previewStart));
   formData.append('previewDuration', String(options.previewDuration || 15));
@@ -217,18 +256,26 @@ export async function requestPreview(options: {
 }
 
 export async function requestRender(options: {
+  engineMode?: EngineMode;
   serverUrl: string;
   media: SelectedMedia;
   beat?: SelectedMedia | null;
   params: StudioParams;
   outputFormat: OutputFormat;
 }): Promise<RenderResponse> {
+  const mode = options.engineMode ?? getDefaultEngineMode();
+  if (mode === 'local' && isLocalEngineSupported) {
+    return await localRender({
+      media: options.media,
+      beat: options.beat,
+      params: options.params,
+      outputFormat: options.outputFormat,
+    });
+  }
   const clean = options.serverUrl.trim().replace(/\/+$/, '');
   const formData = new FormData();
   await appendMediaToFormData(formData, 'media', options.media);
-  if (options.beat) {
-    await appendMediaToFormData(formData, 'beat', options.beat);
-  }
+  if (options.beat) await appendMediaToFormData(formData, 'beat', options.beat);
   formData.append('params', JSON.stringify(options.params));
   formData.append('outputFormat', options.outputFormat);
 
@@ -256,14 +303,19 @@ export async function saveOrShareFile(
     return 'downloaded';
   }
 
-  const destFile = new ExpoFile(Paths.cache, filename);
-  const downloaded = await ExpoFile.downloadFileAsync(downloadUrl, destFile, {
-    idempotent: true,
-  });
+  let localUri = downloadUrl;
+  // File cục bộ (file://) từ FFmpeg trên máy chia sẻ/lưu thẳng, không cần tải lại
+  if (/^https?:\/\//i.test(downloadUrl)) {
+    const destFile = new ExpoFile(Paths.cache, filename);
+    const downloaded = await ExpoFile.downloadFileAsync(downloadUrl, destFile, {
+      idempotent: true,
+    });
+    localUri = downloaded.uri;
+  }
 
   const canShare = await Sharing.isAvailableAsync();
   if (canShare) {
-    await Sharing.shareAsync(downloaded.uri, {
+    await Sharing.shareAsync(localUri, {
       mimeType,
       dialogTitle: 'Lưu hoặc chia sẻ bản thu Studio',
     });

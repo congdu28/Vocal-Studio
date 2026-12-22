@@ -11,8 +11,12 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { COLORS, RADIUS, SQUIRCLE, TOUCH, TYPE } from '../constants/theme';
 import { APP_VERSION } from '../constants/version';
-import { AiCapabilities, ReleaseInfo } from '../types/studio';
-import { checkHealth } from '../services/api';
+import { AiCapabilities, EngineMode, ReleaseInfo } from '../types/studio';
+import {
+  checkHealth,
+  getLocalEngineVersion,
+  isLocalEngineSupported,
+} from '../services/api';
 import {
   ApkDownloadProgress,
   checkLatestRelease,
@@ -21,6 +25,8 @@ import {
 import { formatBytes } from '../utils/format';
 
 interface SettingsPanelProps {
+  engineMode: EngineMode;
+  onChangeEngineMode: (mode: EngineMode) => void;
   serverUrl: string;
   serverOnline: boolean | null;
   aiCapabilities?: AiCapabilities;
@@ -30,6 +36,8 @@ interface SettingsPanelProps {
 }
 
 export function SettingsPanel({
+  engineMode,
+  onChangeEngineMode,
   serverUrl,
   serverOnline,
   aiCapabilities,
@@ -118,75 +126,115 @@ export function SettingsPanel({
   return (
     <View style={styles.container}>
       <Text style={styles.pageTitle}>Cài đặt</Text>
-      <Text style={styles.pageSub}>Quản lý kết nối máy chủ FFmpeg và cập nhật ứng dụng.</Text>
+      <Text style={styles.pageSub}>Chọn nơi xử lý âm thanh/video và cập nhật ứng dụng.</Text>
 
-      {/* Server Section */}
-      <Text style={styles.sectionHeader}>MÁY CHỦ XỬ LÝ AUDIO / VIDEO</Text>
+      {/* Engine Mode Section */}
+      <Text style={styles.sectionHeader}>BỘ XỬ LÝ ÂM THANH & VIDEO (FFMPEG)</Text>
       <View style={styles.groupCard}>
-        <View style={styles.statusRow}>
-          <View style={styles.statusLeft}>
-            <View
-              style={[
-                styles.dot,
-                {
-                  backgroundColor:
-                    serverOnline === true
-                      ? COLORS.success
-                      : serverOnline === false
-                        ? COLORS.recordRed
-                        : COLORS.warning,
-                },
-              ]}
-            />
-            <Text style={styles.rowLabel}>
-              {serverOnline === true
-                ? 'Đã kết nối'
-                : serverOnline === false
-                  ? 'Chưa kết nối'
-                  : 'Đang kiểm tra'}
+        {isLocalEngineSupported ? (
+          <View style={styles.modeSegment}>
+            <Pressable
+              onPress={() => onChangeEngineMode('local')}
+              style={[styles.modeBtn, engineMode === 'local' && styles.modeBtnActive]}
+            >
+              <Text style={[styles.modeText, engineMode === 'local' && styles.modeTextActive]}>
+                Trên điện thoại
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() => onChangeEngineMode('server')}
+              style={[styles.modeBtn, engineMode === 'server' && styles.modeBtnActive]}
+            >
+              <Text style={[styles.modeText, engineMode === 'server' && styles.modeTextActive]}>
+                Máy chủ PC
+              </Text>
+            </Pressable>
+          </View>
+        ) : null}
+
+        {engineMode === 'local' && isLocalEngineSupported ? (
+          <View>
+            <View style={styles.statusRow}>
+              <View style={styles.statusLeft}>
+                <View style={[styles.dot, { backgroundColor: COLORS.success }]} />
+                <Text style={styles.rowLabel}>Sẵn sàng xử lý Offline</Text>
+              </View>
+              <Text style={styles.monoMeta}>
+                {`FFmpeg ${getLocalEngineVersion() || '9.0'}`}
+              </Text>
+            </View>
+            <Text style={styles.localDesc}>
+              Toàn bộ khử ồn, khử vang sâu, đổi tone, tách giọng DSP và ghép video chạy trực tiếp trên điện thoại — không cần bật máy tính hay Wi-Fi.
             </Text>
           </View>
-          <Text style={styles.monoMeta}>
-            {aiCapabilities?.vocalSeparation === 'demucs' ? 'AI Demucs' : 'Smart DSP'}
-          </Text>
-        </View>
+        ) : (
+          <View>
+            <View style={styles.statusRow}>
+              <View style={styles.statusLeft}>
+                <View
+                  style={[
+                    styles.dot,
+                    {
+                      backgroundColor:
+                        serverOnline === true
+                          ? COLORS.success
+                          : serverOnline === false
+                            ? COLORS.recordRed
+                            : COLORS.warning,
+                    },
+                  ]}
+                />
+                <Text style={styles.rowLabel}>
+                  {serverOnline === true
+                    ? 'Đã kết nối PC'
+                    : serverOnline === false
+                      ? 'Chưa kết nối PC'
+                      : 'Đang kiểm tra'}
+                </Text>
+              </View>
+              <Text style={styles.monoMeta}>
+                {aiCapabilities?.vocalSeparation === 'demucs' ? 'AI Demucs' : 'Smart DSP'}
+              </Text>
+            </View>
 
-        <Text style={styles.inputLabel}>Địa chỉ Server URL</Text>
-        <TextInput
-          value={draftUrl}
-          onChangeText={setDraftUrl}
-          placeholder={Platform.OS === 'web' ? 'http://localhost:4000' : 'http://192.168.1.10:4000'}
-          placeholderTextColor={COLORS.labelTertiary}
-          autoCapitalize="none"
-          autoCorrect={false}
-          keyboardType="url"
-          style={styles.input}
-        />
+            <Text style={styles.inputLabel}>Địa chỉ Server URL</Text>
+            <TextInput
+              value={draftUrl}
+              onChangeText={setDraftUrl}
+              placeholder={Platform.OS === 'web' ? 'http://localhost:4000' : 'http://192.168.1.10:4000'}
+              placeholderTextColor={COLORS.labelTertiary}
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="url"
+              style={styles.input}
+            />
 
-        <Pressable
-          onPress={handleTestServer}
-          disabled={testing}
-          style={({ pressed }) => [
-            styles.primaryBtn,
-            testing && { opacity: 0.7 },
-            pressed && { opacity: 0.85 },
-          ]}
-        >
-          {testing ? (
-            <ActivityIndicator size="small" color="#FFFFFF" />
-          ) : (
-            <Ionicons name="wifi-outline" size={18} color="#FFFFFF" />
-          )}
-          <Text style={styles.primaryBtnText}>
-            {testing ? 'Đang kiểm tra...' : 'Lưu & Kiểm tra kết nối'}
-          </Text>
-        </Pressable>
+            <Pressable
+              onPress={handleTestServer}
+              disabled={testing}
+              style={({ pressed }) => [
+                styles.primaryBtn,
+                testing && { opacity: 0.7 },
+                pressed && { opacity: 0.85 },
+              ]}
+            >
+              {testing ? (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              ) : (
+                <Ionicons name="wifi-outline" size={18} color="#FFFFFF" />
+              )}
+              <Text style={styles.primaryBtnText}>
+                {testing ? 'Đang kiểm tra...' : 'Lưu & Kiểm tra kết nối'}
+              </Text>
+            </Pressable>
 
-        {serverMsg ? (
-          <Text style={[styles.msgText, { color: serverMsg.ok ? COLORS.success : COLORS.dangerText }]}>
-            {serverMsg.text}
-          </Text>
-        ) : null}
+            {serverMsg ? (
+              <Text style={[styles.msgText, { color: serverMsg.ok ? COLORS.success : COLORS.dangerText }]}>
+                {serverMsg.text}
+              </Text>
+            ) : null}
+          </View>
+        )}
       </View>
 
       {/* Update Section */}
@@ -263,7 +311,9 @@ export function SettingsPanel({
       </View>
 
       <Text style={styles.hintFooter}>
-        Chạy lệnh <Text style={styles.monoInline}>npm start</Text> trên máy tính cùng Wi-Fi để bật máy chủ xử lý FFmpeg miễn phí.
+        {engineMode === 'local'
+          ? 'Chế độ Offline giúp bạn chỉnh video & ghi âm mọi lúc mọi nơi. Chỉ chuyển sang Máy chủ PC nếu muốn dùng AI Demucs (Python).'
+          : 'Chạy lệnh npm start trên máy tính cùng Wi-Fi để bật máy chủ PC (hỗ trợ cả Web & AI Demucs).'}
       </Text>
     </View>
   );
@@ -299,6 +349,41 @@ const styles = StyleSheet.create({
     padding: 14,
     marginBottom: 20,
     ...SQUIRCLE,
+  },
+  modeSegment: {
+    flexDirection: 'row',
+    backgroundColor: COLORS.stage,
+    borderRadius: RADIUS.control,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.hairline,
+    padding: 3,
+    gap: 8,
+    marginBottom: 14,
+    ...SQUIRCLE,
+  },
+  modeBtn: {
+    flex: 1,
+    minHeight: TOUCH.minSize - 6,
+    borderRadius: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...SQUIRCLE,
+  },
+  modeBtnActive: {
+    backgroundColor: COLORS.accentFill,
+  },
+  modeText: {
+    ...TYPE.subheadline,
+    color: COLORS.labelSecondary,
+    fontWeight: '600',
+  },
+  modeTextActive: {
+    color: '#FFFFFF',
+  },
+  localDesc: {
+    ...TYPE.footnote,
+    color: COLORS.labelSecondary,
+    lineHeight: 19,
   },
   statusRow: {
     flexDirection: 'row',

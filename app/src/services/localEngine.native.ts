@@ -1,0 +1,474 @@
+import { File as ExpoFile, Paths } from 'expo-file-system';
+import {
+  execute,
+  getFFmpegVersion,
+  getMediaDuration,
+  getMediaInformation,
+  getVideoStream,
+  pickEncoder,
+} from 'munim-ffmpeg';
+import {
+  buildDspSeparationFilters,
+  buildVocalFilterGraph,
+  normalizeParams,
+} from '../dsp/filterChain';
+import {
+  OutputFormat,
+  PreviewResponse,
+  ProbeInfo,
+  ProbeResponse,
+  RenderResponse,
+  SelectedMedia,
+  SeparateResponse,
+  StudioParams,
+} from '../types/studio';
+
+export const isLocalEngineSupported = true;
+
+export function getLocalEngineVersion(): string | null {
+  try {
+    return getFFmpegVersion();
+  } catch {
+    return 'FFmpeg 9.0';
+  }
+}
+
+function makeId(): string {
+  return `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function makeCacheFile(filename: string): ExpoFile {
+  return new ExpoFile(Paths.cache, filename);
+}
+
+function safeDeleteFile(file: ExpoFile | null | undefined) {
+  if (!file) return;
+  try {
+    if (file.exists) file.delete();
+  } catch {
+    // ignore cleanup errors
+  }
+}
+
+async function runFFmpeg(args: string[], label: string): Promise<void> {
+  const result = await execute(args);
+  if (!result.success) {
+    const tail = (result.failStackTrace || result.output || '').slice(-700);
+    throw new Error(`${label} lỗi (mã ${result.returnCode}): ${tail || 'Không rõ nguyên nhân.'}`);
+  }
+}
+
+async function probePath(pathOrUri: string): Promise<ProbeInfo> {
+  const info = await getMediaInformation(pathOrUri);
+  const videoStream = getVideoStream(info);
+  const audioStream = info.streams?.find((s) => s.codec_type === 'audio');
+  const duration = getMediaDuration(info) ?? 0;
+
+  return {
+    duration: Number.isFinite(duration) ? Number(duration.toFixed(2)) : 0,
+    hasVideo: Boolean(videoStream),
+    hasAudio: Boolean(audioStream),
+    width: Number(videoStream?.width || 0),
+    height: Number(videoStream?.height || 0),
+    audioCodec: audioStream?.codec_name || null,
+    videoCodec: videoStream?.codec_name || null,
+  };
+}
+
+/**
+ * Trích xuất 72 cột sóng âm thực tế ngay trên điện thoại bằng FFmpeg cục bộ.
+ */
+async function extractLocalWaveform(inputUri: string, bars = 72): Promise<number[] | null> {
+  const pcmFile = makeCacheFile(`wf_${makeId()}.pcm`);
+  try {
+    safeDeleteFile(pcmFile);
+    await runFFmpeg(
+      ['-y', '-i', inputUri, '-vn', '-ac', '1', '-ar', '1000', '-f', 'f32le', pcmFile.uri],
+      'waveform'
+    );
+    if (!pcmFile.exists || pcmFile.size < bars * 4) return null;
+
+    const bytes = await pcmFile.bytes();
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const sampleCount = Math.floor(bytes.byteLength / 4);
+    if (sampleCount < bars) return null;
+
+    const peaks: number[] = new Array(bars).fill(0);
+    const blockSize = Math.max(1, Math.floor(sampleCount / bars));
+    let maxPeak = 0;
+
+    for (let i = 0; i < bars; i++) {
+      const start = i * blockSize;
+      const end = i === bars - 1 ? sampleCount : Math.min(sampleCount, start + blockSize);
+      let localMax = 0;
+      for (let j = start; j < end; j++) {
+        const amp = Math.abs(view.getFloat32(j * 4, true));
+        if (amp > localMax) localMax = amp;
+      }
+      peaks[i] = localMax;
+      if (localMax > maxPeak) maxPeak = localMax;
+    }
+
+    if (maxPeak <= 0.0001) return new Array(bars).fill(0.12);
+
+    return peaks.map((p) => {
+      const val = Math.pow(p / maxPeak, 0.72);
+      return Number(Math.max(0.08, Math.min(1, val)).toFixed(3));
+    });
+  } catch {
+    return null;
+  } finally {
+    safeDeleteFile(pcmFile);
+  }
+}
+
+export async function localProbe(media: SelectedMedia): Promise<ProbeResponse> {
+  const probe = await probePath(media.uri);
+  const waveform = probe.hasAudio ? await extractLocalWaveform(media.uri, 72) : null;
+  return { probe, waveform };
+}
+
+export async function localSeparate(options: {
+  media: SelectedMedia;
+  outputFormat?: 'mp3' | 'wav';
+}): Promise<SeparateResponse> {
+  const probe = await probePath(options.media.uri);
+  if (!probe.hasAudio) {
+    throw new Error('Tệp này không có kênh âm thanh để tách giọng.');
+  }
+
+  const ext = options.outputFormat === 'wav' ? 'wav' : 'mp3';
+  const id = makeId();
+  const vocalFilename = `separated_vocal_${id}.${ext}`;
+  const beatFilename = `separated_beat_${id}.${ext}`;
+  const vocalFile = makeCacheFile(vocalFilename);
+  const beatFile = makeCacheFile(beatFilename);
+  safeDeleteFile(vocalFile);
+  safeDeleteFile(beatFile);
+
+  const codecArgs =
+    ext === 'wav'
+      ? ['-c:a', 'pcm_s16le', '-ar', '44100', '-ac', '2']
+      : ['-c:a', 'libmp3lame', '-b:a', '256k', '-ar', '44100', '-ac', '2'];
+
+  const { vocalFilter, beatFilterComplex, beatOutLabel } = buildDspSeparationFilters();
+
+  await runFFmpeg(
+    ['-y', '-i', options.media.uri, '-vn', '-af', vocalFilter, ...codecArgs, vocalFile.uri],
+    'tách giọng'
+  );
+  await runFFmpeg(
+    [
+      '-y',
+      '-i',
+      options.media.uri,
+      '-vn',
+      '-filter_complex',
+      beatFilterComplex,
+      '-map',
+      `[${beatOutLabel}]`,
+      ...codecArgs,
+      beatFile.uri,
+    ],
+    'tách beat'
+  );
+
+  return {
+    vocalUrl: vocalFile.uri,
+    beatUrl: beatFile.uri,
+    vocalFilename,
+    beatFilename,
+    engine: 'dsp-smart',
+    duration: probe.duration,
+    vocalSizeBytes: vocalFile.size || 0,
+    beatSizeBytes: beatFile.size || 0,
+    format: ext,
+    mimeType: ext === 'wav' ? 'audio/wav' : 'audio/mpeg',
+  };
+}
+
+export async function localPreview(options: {
+  media: SelectedMedia;
+  beat?: SelectedMedia | null;
+  params: StudioParams;
+  previewStart: number;
+  previewDuration?: number;
+}): Promise<PreviewResponse> {
+  const probe = await probePath(options.media.uri);
+  if (!probe.hasAudio) {
+    throw new Error('Tệp này không có kênh âm thanh để xử lý.');
+  }
+
+  const waveform = await extractLocalWaveform(options.media.uri, 72);
+  const params = normalizeParams(options.params);
+  const totalDuration = probe.duration || 15;
+  const start = Math.max(0, Math.min(Number(options.previewStart) || 0, Math.max(0, totalDuration - 1)));
+  const duration = Math.max(
+    1,
+    Math.min(Number(options.previewDuration) || 15, Math.max(1, totalDuration - start))
+  );
+
+  const id = makeId();
+  const beforeFile = makeCacheFile(`preview_before_${id}.mp3`);
+  const afterFile = makeCacheFile(`preview_after_${id}.mp3`);
+  safeDeleteFile(beforeFile);
+  safeDeleteFile(afterFile);
+
+  await runFFmpeg(
+    [
+      '-y',
+      '-ss',
+      start.toFixed(2),
+      '-t',
+      duration.toFixed(2),
+      '-i',
+      options.media.uri,
+      '-vn',
+      '-c:a',
+      'libmp3lame',
+      '-b:a',
+      '192k',
+      '-ar',
+      '44100',
+      '-ac',
+      '2',
+      beforeFile.uri,
+    ],
+    'nghe thử gốc'
+  );
+
+  const tempFiles: ExpoFile[] = [];
+  let effectiveVocalUri = options.media.uri;
+  let effectiveBeatUri = options.beat?.uri || null;
+
+  try {
+    if (params.isolateVocal && !effectiveBeatUri) {
+      const sep = await localSeparate({ media: options.media, outputFormat: 'wav' });
+      const vFile = makeCacheFile(sep.vocalFilename);
+      const bFile = makeCacheFile(sep.beatFilename);
+      tempFiles.push(vFile, bFile);
+      effectiveVocalUri = vFile.uri;
+      effectiveBeatUri = bFile.uri;
+    }
+
+    const { filterComplex, outputLabel } = buildVocalFilterGraph(params, {
+      hasBeat: Boolean(effectiveBeatUri),
+      trimStart: start,
+      trimDuration: duration,
+    });
+
+    const afterArgs = ['-y', '-i', effectiveVocalUri];
+    if (effectiveBeatUri) {
+      afterArgs.push('-i', effectiveBeatUri);
+    }
+    afterArgs.push(
+      '-filter_complex',
+      filterComplex,
+      '-map',
+      `[${outputLabel}]`,
+      '-vn',
+      '-c:a',
+      'libmp3lame',
+      '-b:a',
+      '192k',
+      '-ar',
+      '44100',
+      '-ac',
+      '2',
+      afterFile.uri
+    );
+
+    await runFFmpeg(afterArgs, 'xử lý nghe thử');
+  } finally {
+    tempFiles.forEach(safeDeleteFile);
+  }
+
+  return {
+    beforeUrl: beforeFile.uri,
+    afterUrl: afterFile.uri,
+    previewStart: Number(start.toFixed(2)),
+    previewDuration: Number(duration.toFixed(2)),
+    duration: probe.duration,
+    probe,
+    waveform,
+  };
+}
+
+export async function localRender(options: {
+  media: SelectedMedia;
+  beat?: SelectedMedia | null;
+  params: StudioParams;
+  outputFormat: OutputFormat;
+}): Promise<RenderResponse> {
+  const probe = await probePath(options.media.uri);
+  if (!probe.hasAudio) {
+    throw new Error('Tệp này không có kênh âm thanh để xuất.');
+  }
+
+  const params = normalizeParams(options.params);
+  const canOutputVideo = probe.hasVideo && options.outputFormat === 'mp4';
+  const finalFormat: OutputFormat = canOutputVideo
+    ? 'mp4'
+    : options.outputFormat === 'wav'
+      ? 'wav'
+      : 'mp3';
+
+  const hasTrim =
+    params.trimStart > 0 || (params.trimEnd > 0 && params.trimEnd < (probe.duration || Infinity));
+  const trimStart = params.trimStart;
+  const trimDuration = params.trimEnd > params.trimStart ? params.trimEnd - params.trimStart : 0;
+
+  const mp4CopySafeCodecs = ['h264', 'hevc', 'mpeg4'];
+  const canCopyVideo =
+    canOutputVideo && !hasTrim && mp4CopySafeCodecs.includes((probe.videoCodec || '').toLowerCase());
+
+  const id = makeId();
+  const filename = `vocal_studio_${params.presetId}_${id}.${finalFormat}`;
+  const outFile = makeCacheFile(filename);
+  safeDeleteFile(outFile);
+
+  const tempFiles: ExpoFile[] = [];
+  let effectiveVocalUri = options.media.uri;
+  let effectiveBeatUri = options.beat?.uri || null;
+
+  try {
+    if (params.isolateVocal && !effectiveBeatUri) {
+      const sep = await localSeparate({ media: options.media, outputFormat: 'wav' });
+      const vFile = makeCacheFile(sep.vocalFilename);
+      const bFile = makeCacheFile(sep.beatFilename);
+      tempFiles.push(vFile, bFile);
+      effectiveVocalUri = vFile.uri;
+      effectiveBeatUri = bFile.uri;
+    }
+
+    if (canOutputVideo) {
+      const separateAudioInput = effectiveVocalUri !== options.media.uri;
+      let audioOnlySource: ExpoFile | null = null;
+
+      if (separateAudioInput) {
+        audioOnlySource = makeCacheFile(`mixed_${id}.wav`);
+        tempFiles.push(audioOnlySource);
+
+        const audioFilter = buildVocalFilterGraph(params, {
+          hasBeat: Boolean(effectiveBeatUri),
+          trimStart: hasTrim ? trimStart : 0,
+          trimDuration: hasTrim && trimDuration > 0 ? trimDuration : 0,
+        });
+        const mixArgs = ['-y', '-i', effectiveVocalUri];
+        if (effectiveBeatUri) mixArgs.push('-i', effectiveBeatUri);
+        mixArgs.push(
+          '-filter_complex',
+          audioFilter.filterComplex,
+          '-map',
+          `[${audioFilter.outputLabel}]`,
+          '-c:a',
+          'pcm_s16le',
+          '-ar',
+          '44100',
+          '-ac',
+          '2',
+          audioOnlySource.uri
+        );
+        await runFFmpeg(mixArgs, 'trộn âm thanh');
+      }
+
+      const buildVideoArgs = (encoder: string | null) => {
+        const args = ['-y'];
+        if (hasTrim) {
+          args.push('-ss', trimStart.toFixed(2));
+          if (trimDuration > 0) args.push('-t', trimDuration.toFixed(2));
+        }
+        args.push('-i', options.media.uri);
+
+        if (audioOnlySource) {
+          args.push('-i', audioOnlySource.uri, '-map', '0:v:0', '-map', '1:a:0');
+        } else {
+          if (effectiveBeatUri) args.push('-i', effectiveBeatUri);
+          const vf = buildVocalFilterGraph(params, {
+            hasBeat: Boolean(effectiveBeatUri),
+            skipInputTrimForVocal: hasTrim,
+            trimStart: hasTrim ? trimStart : 0,
+            trimDuration: hasTrim && trimDuration > 0 ? trimDuration : 0,
+          });
+          args.push('-filter_complex', vf.filterComplex, '-map', '0:v:0', '-map', `[${vf.outputLabel}]`);
+        }
+
+        if (!encoder) {
+          args.push('-c:v', 'copy');
+        } else if (encoder === 'h264_mediacodec') {
+          args.push('-c:v', 'h264_mediacodec', '-pix_fmt', 'nv12', '-b:v', '4M');
+        } else if (encoder === 'libopenh264') {
+          args.push('-c:v', 'libopenh264', '-pix_fmt', 'yuv420p', '-b:v', '4M');
+        } else {
+          args.push('-c:v', encoder, '-pix_fmt', 'yuv420p', '-q:v', '5');
+        }
+
+        args.push(
+          '-c:a',
+          'aac',
+          '-b:a',
+          '256k',
+          '-ar',
+          '44100',
+          '-movflags',
+          '+faststart',
+          '-shortest',
+          outFile.uri
+        );
+        return args;
+      };
+
+      if (canCopyVideo) {
+        await runFFmpeg(buildVideoArgs(null), 'xuất video');
+      } else {
+        const chosen = (await pickEncoder(['h264_mediacodec', 'libopenh264', 'mpeg4'])) || 'mpeg4';
+        try {
+          await runFFmpeg(buildVideoArgs(chosen), `xuất video (${chosen})`);
+        } catch (err) {
+          if (chosen === 'h264_mediacodec') {
+            safeDeleteFile(outFile);
+            const fallback = (await pickEncoder(['libopenh264', 'mpeg4'])) || 'mpeg4';
+            await runFFmpeg(buildVideoArgs(fallback), `xuất video (${fallback})`);
+          } else {
+            throw err;
+          }
+        }
+      }
+    } else {
+      const { filterComplex, outputLabel } = buildVocalFilterGraph(params, {
+        hasBeat: Boolean(effectiveBeatUri),
+        trimStart: hasTrim ? trimStart : 0,
+        trimDuration: hasTrim && trimDuration > 0 ? trimDuration : 0,
+      });
+
+      const args = ['-y', '-i', effectiveVocalUri];
+      if (effectiveBeatUri) args.push('-i', effectiveBeatUri);
+      args.push('-filter_complex', filterComplex, '-map', `[${outputLabel}]`, '-vn');
+      if (finalFormat === 'wav') {
+        args.push('-c:a', 'pcm_s16le', '-ar', '44100', '-ac', '2', outFile.uri);
+      } else {
+        args.push('-c:a', 'libmp3lame', '-b:a', '320k', '-ar', '44100', '-ac', '2', outFile.uri);
+      }
+      await runFFmpeg(args, 'xuất âm thanh');
+    }
+  } finally {
+    tempFiles.forEach(safeDeleteFile);
+  }
+
+  const outProbe = await probePath(outFile.uri);
+  const mimeMap: Record<OutputFormat, string> = {
+    mp4: 'video/mp4',
+    mp3: 'audio/mpeg',
+    wav: 'audio/wav',
+  };
+
+  return {
+    downloadUrl: outFile.uri,
+    filename,
+    mimeType: mimeMap[finalFormat],
+    sizeBytes: outFile.size || 0,
+    duration: outProbe.duration || probe.duration,
+    isVideo: outProbe.hasVideo,
+    format: finalFormat,
+  };
+}

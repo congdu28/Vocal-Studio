@@ -17,6 +17,7 @@ import { APP_VERSION } from '../constants/version';
 import { pickAnyMediaFile, pickVideoFromGallery } from '../utils/media';
 import {
   AiCapabilities,
+  EngineMode,
   OutputFormat,
   PreviewResponse,
   ReleaseInfo,
@@ -28,11 +29,15 @@ import {
 } from '../types/studio';
 import {
   checkHealth,
+  getDefaultEngineMode,
   getDefaultServerUrl,
+  isLocalEngineSupported,
+  loadSavedEngineMode,
   loadSavedServerUrl,
   requestPreview,
   requestProbe,
   requestRender,
+  saveEngineMode,
   saveServerUrl,
 } from '../services/api';
 import { checkLatestRelease } from '../services/updater';
@@ -65,6 +70,7 @@ export function StudioScreen() {
   const insets = useSafeAreaInsets();
 
   const [activeTab, setActiveTab] = useState<StudioTab>('studio');
+  const [engineMode, setEngineMode] = useState<EngineMode>(getDefaultEngineMode());
   const [serverUrl, setServerUrl] = useState(getDefaultServerUrl());
   const [serverOnline, setServerOnline] = useState<boolean | null>(null);
   const [aiCapabilities, setAiCapabilities] = useState<AiCapabilities | undefined>(undefined);
@@ -114,21 +120,27 @@ export function StudioScreen() {
   const otherPlayer = previewMode === 'after' ? beforePlayer : afterPlayer;
   const isPlaying = Boolean(beforeStatus.playing || afterStatus.playing);
 
-  // Startup: load server URL, health check, silent update check
+  // Startup: load engineMode + server URL + silent update check
   useEffect(() => {
     let cancelled = false;
     (async () => {
+      const savedMode = await loadSavedEngineMode();
       const saved = await loadSavedServerUrl();
       if (cancelled) return;
+      setEngineMode(savedMode);
       setServerUrl(saved);
-      try {
-        const h = await checkHealth(saved);
-        if (!cancelled) {
-          setServerOnline(true);
-          setAiCapabilities(h.aiCapabilities);
+      if (savedMode === 'server') {
+        try {
+          const h = await checkHealth(saved);
+          if (!cancelled) {
+            setServerOnline(true);
+            setAiCapabilities(h.aiCapabilities);
+          }
+        } catch {
+          if (!cancelled) setServerOnline(false);
         }
-      } catch {
-        if (!cancelled) setServerOnline(false);
+      } else {
+        setServerOnline(true);
       }
     })();
 
@@ -165,11 +177,11 @@ export function StudioScreen() {
     setPreviewStart(0);
     setErrorMsg(null);
 
-    if (serverOnline) {
+    if (engineMode === 'local' || serverOnline) {
       let cancelled = false;
       (async () => {
         try {
-          const res = await requestProbe({ serverUrl, media });
+          const res = await requestProbe({ engineMode, serverUrl, media });
           if (cancelled) return;
           if (res.waveform) setWaveformPeaks(res.waveform);
           if (res.probe) {
@@ -194,7 +206,7 @@ export function StudioScreen() {
         cancelled = true;
       };
     }
-  }, [media?.uri]);
+  }, [media?.uri, engineMode]);
 
   // Auto-play newly generated preview immediately when triggered by 1-tap Smart Play
   useEffect(() => {
@@ -302,6 +314,23 @@ export function StudioScreen() {
     };
   };
 
+  const handleChangeEngineMode = async (next: EngineMode) => {
+    const saved = await saveEngineMode(next);
+    setEngineMode(saved);
+    setErrorMsg(null);
+    if (saved === 'server') {
+      try {
+        const h = await checkHealth(serverUrl);
+        setServerOnline(true);
+        setAiCapabilities(h.aiCapabilities);
+      } catch {
+        setServerOnline(false);
+      }
+    } else {
+      setServerOnline(true);
+    }
+  };
+
   const handleSaveServer = async (url: string, online: boolean, caps?: AiCapabilities) => {
     const clean = await saveServerUrl(url);
     setServerUrl(clean);
@@ -336,6 +365,7 @@ export function StudioScreen() {
     autoPlayAfterPreviewRef.current = autoPlay;
     try {
       const res = await requestPreview({
+        engineMode,
         serverUrl,
         media,
         beat,
@@ -420,6 +450,7 @@ export function StudioScreen() {
     setRenderResult(null);
     try {
       const res = await requestRender({
+        engineMode,
         serverUrl,
         media,
         beat,
@@ -505,15 +536,20 @@ export function StudioScreen() {
               </Pressable>
             ) : null}
 
-            {/* Subtle Offline Warning */}
-            {serverOnline === false && activeTab !== 'settings' && activeTab !== 'record' ? (
+            {/* Subtle Offline Warning — chỉ hiện khi đang chọn chế độ Máy chủ PC */}
+            {engineMode === 'server' &&
+            serverOnline === false &&
+            activeTab !== 'settings' &&
+            activeTab !== 'record' ? (
               <Pressable
                 onPress={() => setActiveTab('settings')}
                 style={styles.offlineBanner}
               >
                 <Ionicons name="wifi-outline" size={18} color={COLORS.warning} />
                 <Text style={styles.offlineBannerText}>
-                  Chưa kết nối máy chủ FFmpeg. Chạm để cấu hình IP.
+                  {isLocalEngineSupported
+                    ? 'Chưa kết nối máy chủ PC. Chạm để cấu hình IP hoặc chuyển về xử lý Offline.'
+                    : 'Chưa kết nối máy chủ FFmpeg. Chạm để cấu hình IP.'}
                 </Text>
               </Pressable>
             ) : null}
@@ -690,6 +726,7 @@ export function StudioScreen() {
             {/* TAB 3: SEPARATE */}
             {activeTab === 'separate' ? (
               <VocalSeparatorPanel
+                engineMode={engineMode}
                 serverUrl={serverUrl}
                 aiCapabilities={aiCapabilities}
                 onUseVocal={handleSeparatedVocal}
@@ -700,6 +737,8 @@ export function StudioScreen() {
             {/* TAB 4: SETTINGS */}
             {activeTab === 'settings' ? (
               <SettingsPanel
+                engineMode={engineMode}
+                onChangeEngineMode={handleChangeEngineMode}
                 serverUrl={serverUrl}
                 serverOnline={serverOnline}
                 aiCapabilities={aiCapabilities}

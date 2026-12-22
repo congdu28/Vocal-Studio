@@ -71,6 +71,15 @@ jobs:
         working-directory: app
         run: npm ci
 
+      - name: Ensure munim-ffmpeg Android binaries are present
+        working-directory: app
+        run: |
+          if [[ ! -f "node_modules/munim-ffmpeg/android/src/main/jniLibs/arm64-v8a/libmunimffmpeg.so" ]]; then
+            npx munim-ffmpeg-fetch-binaries
+          fi
+          ls -lh node_modules/munim-ffmpeg/android/src/main/jniLibs/arm64-v8a/
+          ls -lh node_modules/munim-ffmpeg/android/src/main/jniLibs/armeabi-v7a/
+
       - name: Run Expo Android prebuild
         working-directory: app
         env:
@@ -127,10 +136,10 @@ jobs:
             3. Chạy `npm start` trên máy tính (cùng Wi-Fi), nhập địa chỉ IP hiển thị trên terminal vào app để bắt đầu xử lý âm thanh/video bằng FFmpeg.
 
             ### Tính năng nổi bật
-            - **Sửa triệt để lỗi tải video/audio trên Android (`Unsupported FormDataPart implementation`)**: chuyển upload multipart trên Android/iOS sang native `XMLHttpRequest` để stream trực tiếp từ `file://` / `content://` (không tốn RAM JS, tải mượt video dung lượng lớn)
-            - **Nhận mọi định dạng nhạc & video** (`type: '*/*'` trên Android SAF + tự động transcode các codec không chuẩn MP4 sang H.264 MP4)
-            - **Sửa lỗi logic hiệu ứng DSP:** thanh Volume hoạt động thật ở chế độ 1 file khi bật `-14 LUFS`, pre-delay cho Reverb/Echo, De-reverb mượt hơn
-            - **Giao diện Apple HIG** (Dark Mode kính mờ, Hero Waveform, Pitch/Tone `rubberband`, Undo/Redo, Thu âm, Tách AI, tự cập nhật APK)
+            - **100% xử lý OFFLINE ngay trên điện thoại Android (KHÔNG CẦN MÁY TÍNH!)**: tích hợp sẵn **FFmpeg 9.0.2** native (`munim-ffmpeg` + Nitro Modules) — khử ồn, khử vang sâu, đổi tone, tách giọng DSP, trích xuất sóng âm thật và xuất video MP4 trực tiếp trên máy!
+            - **Tự động tăng tốc phần cứng (`h264_mediacodec`)** kèm dự phòng phần mềm (`libopenh264`) cho mọi định dạng video
+            - **Chế độ Máy chủ PC tùy chọn** trong *Cài đặt* nếu muốn dùng bản Web hoặc tách giọng AI Python (`demucs`)
+            - **Giao diện chuẩn Apple HIG** (Dark Mode kính mờ, Hero Waveform, Bottom Sheet 2 tab gọn gàng, Undo/Redo, Thu âm trực tiếp, Cập nhật APK trong app)
           files: ${{ steps.apk.outputs.apk_name }}
           draft: false
           prerelease: false

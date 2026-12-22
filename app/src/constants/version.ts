@@ -1,2 +1,2 @@
-export const APP_VERSION = 'v1.4';
-export const APP_SEMVER = '1.4.0';
+export const APP_VERSION = 'v2.0';
+export const APP_SEMVER = '2.0.0';
