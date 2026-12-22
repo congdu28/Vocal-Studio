@@ -1,0 +1,53 @@
+{
+  "expo": {
+    "name": "Vocal Studio",
+    "slug": "vocal-studio",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#090B12",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.congdu28.vocalstudio"
+    },
+    "android": {
+      "package": "com.congdu28.vocalstudio",
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "backgroundColor": "#090B12",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "single",
+      "favicon": "./assets/favicon.png",
+      "name": "Vocal Studio",
+      "themeColor": "#090B12",
+      "backgroundColor": "#090B12"
+    },
+    "plugins": [
+      "expo-audio",
+      "expo-video",
+      "expo-sharing",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "usesCleartextTraffic": true
+          }
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Vocal Studio cần quyền truy cập thư viện để chọn video hát karaoke."
+        }
+      ]
+    ]
+  }
+}

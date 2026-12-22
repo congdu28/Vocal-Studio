@@ -1,0 +1,19 @@
+{
+  "name": "vocal-studio",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Vocal Studio - Ứng dụng tối ưu giọng hát karaoke chuẩn phòng thu cho video và file ghi âm",
+  "scripts": {
+    "install:all": "npm --prefix server install && npm --prefix app install",
+    "dev:server": "npm --prefix server start",
+    "dev:web": "npm --prefix app run web",
+    "build:web": "npm --prefix app run export:web",
+    "start": "npm --prefix server start",
+    "test:server": "npm --prefix server test",
+    "release:bump": "node scripts/bump-version.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/congdu28/Vocal-Studio.git"
+  }
+}

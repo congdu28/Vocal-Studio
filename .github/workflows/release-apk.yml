@@ -1,0 +1,127 @@
+name: Build & Release Android APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Tên phiên bản (ví dụ: v1.0)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    name: Build Vocal Studio APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve version
+        id: version
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" && -n "${{ inputs.version }}" ]]; then
+            VER="${{ inputs.version }}"
+          elif [[ "${{ github.ref_type }}" == "tag" ]]; then
+            VER="${{ github.ref_name }}"
+          else
+            PKG_VER=$(node -p "require('./app/package.json').version")
+            VER="v${PKG_VER}"
+          fi
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+          echo "Resolved version: ${VER}"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Install app dependencies
+        working-directory: app
+        run: npm ci
+
+      - name: Run Expo Android prebuild
+        working-directory: app
+        env:
+          CI: '1'
+        run: npx expo prebuild --platform android --clean --no-install
+
+      - name: Build release APK (ARM64 + ARMv7)
+        working-directory: app/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease \
+            -PreactNativeArchitectures=armeabi-v7a,arm64-v8a \
+            --no-daemon
+
+      - name: Verify APK & signature
+        id: apk
+        run: |
+          APK_SRC="app/android/app/build/outputs/apk/release/app-release.apk"
+          if [[ ! -f "$APK_SRC" ]]; then
+            echo "::error::Không tìm thấy APK tại $APK_SRC"
+            exit 1
+          fi
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
+          if [[ -n "$APKSIGNER" ]]; then
+            "$APKSIGNER" verify --print-certs "$APK_SRC"
+          else
+            echo "Warning: apksigner not found, skipping signature check"
+          fi
+          APK_NAME="Vocal-Studio-${{ steps.version.outputs.version }}.apk"
+          cp "$APK_SRC" "$APK_NAME"
+          ls -lh "$APK_NAME"
+          echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.apk.outputs.apk_name }}
+          path: ${{ steps.apk.outputs.apk_name }}
+
+      - name: Create or update GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.version }}
+          name: Vocal Studio ${{ steps.version.outputs.version }}
+          body: |
+            ## 🎤 Vocal Studio ${{ steps.version.outputs.version }}
+
+            Bản cài đặt Android APK chính thức cho **Vocal Studio** — tối ưu giọng hát karaoke chuẩn phòng thu cho cả **video quay hát** và **file ghi âm**.
+
+            ### Cách cài đặt
+            1. Tải file **`${{ steps.apk.outputs.apk_name }}`** ở mục **Assets** bên dưới.
+            2. Mở file APK trên điện thoại Android để cài đặt (cho phép cài từ trình duyệt/trình quản lý file nếu được hỏi).
+            3. Chạy `npm start` trên máy tính (cùng Wi-Fi), nhập địa chỉ IP hiển thị trên terminal vào app để bắt đầu xử lý âm thanh/video bằng FFmpeg.
+
+            ### Tính năng nổi bật
+            - Sửa trực tiếp Video quay hát (giữ nguyên độ nét) & File ghi âm
+            - Ghép Giọng + Beat rời kèm căn độ trễ (`Sync ms`)
+            - 5 Preset phòng thu: Ballad Ấm Áp, Bolero Ngọt Ngào, Acoustic Mộc, Pop/R&B, Sân Khấu Live
+            - Khử ồn, EQ ấm/sáng, De-esser, Compressor, Reverb, Echo, chuẩn hóa `-14 LUFS`
+            - Nghe thử 15 giây so sánh **Trước / Sau** tức thì
+          files: ${{ steps.apk.outputs.apk_name }}
+          draft: false
+          prerelease: false
