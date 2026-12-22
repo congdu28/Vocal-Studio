@@ -171,11 +171,13 @@ router.post(
 
     try {
       const outputFormat = (req.body?.outputFormat || 'mp4').toLowerCase();
+      const quality = req.body?.quality || 'standard';
       const result = await renderFull({
         inputPath: mediaFile.path,
         beatPath: beatFile?.path || null,
         params: req.body?.params,
         outputFormat,
+        quality,
       });
 
       res.json({
@@ -215,12 +217,14 @@ router.post(
 
     try {
       const style = req.body?.style === 'bars' ? 'bars' : 'wave';
+      const quality = req.body?.quality || 'standard';
       const result = await renderVisualizer({
         inputPath: mediaFile.path,
         beatPath: beatFile?.path || null,
         bgImagePath: bgImageFile?.path || null,
         params: req.body?.params,
         style,
+        quality,
       });
 
       res.json({

@@ -11,12 +11,18 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { COLORS, RADIUS, SQUIRCLE, TOUCH, TYPE } from '../constants/theme';
 import {
+  EXPORT_QUALITY_OPTIONS,
+  getExportQualitySummary,
+} from '../constants/exportQuality';
+import {
+  ExportQuality,
   OutputFormat,
   ProcessingProgress,
   RenderResponse,
   SelectedMedia,
   VisualizerStyle,
 } from '../types/studio';
+import { formatBytes } from '../utils/format';
 import { GlassSurface } from './GlassSurface';
 import { ProcessingProgressCard } from './ProcessingProgressCard';
 import { ResultPlayerCard } from './ResultPlayerCard';
@@ -24,7 +30,11 @@ import { ResultPlayerCard } from './ResultPlayerCard';
 interface ExportSheetProps {
   visible: boolean;
   media: SelectedMedia | null;
+  durationSec: number;
+  trimStartSec: number;
+  trimEndSec: number;
   outputFormat: OutputFormat;
+  exportQuality: ExportQuality;
   visualizerStyle: VisualizerStyle;
   visualizerBgImage: SelectedMedia | null;
   rendering: boolean;
@@ -32,6 +42,7 @@ interface ExportSheetProps {
   renderResult: RenderResponse | null;
   errorMsg: string | null;
   onSelectFormat: (fmt: OutputFormat) => void;
+  onSelectQuality: (q: ExportQuality) => void;
   onSelectVisualizerStyle: (style: VisualizerStyle) => void;
   onPickVisualizerBg: () => void;
   onClearVisualizerBg: () => void;
@@ -43,7 +54,11 @@ interface ExportSheetProps {
 export function ExportSheet({
   visible,
   media,
+  durationSec,
+  trimStartSec,
+  trimEndSec,
   outputFormat,
+  exportQuality,
   visualizerStyle,
   visualizerBgImage,
   rendering,
@@ -51,6 +66,7 @@ export function ExportSheet({
   renderResult,
   errorMsg,
   onSelectFormat,
+  onSelectQuality,
   onSelectVisualizerStyle,
   onPickVisualizerBg,
   onClearVisualizerBg,
@@ -70,18 +86,27 @@ export function ExportSheet({
   }[] = [
     ...(canVideo ? [{ id: 'mp4' as const, label: 'MP4 Video', icon: 'videocam-outline' as const }] : []),
     { id: 'visualizer', label: 'Video Sóng Âm', icon: 'pulse-outline' },
-    { id: 'mp3', label: 'MP3 320k', icon: 'musical-note-outline' },
-    { id: 'wav', label: 'WAV Studio', icon: 'disc-outline' },
+    { id: 'mp3', label: 'MP3', icon: 'musical-note-outline' },
+    { id: 'wav', label: 'WAV', icon: 'disc-outline' },
   ];
 
   const isViz = outputFormat === 'visualizer';
+  const effectiveDuration =
+    trimEndSec > trimStartSec
+      ? trimEndSec - trimStartSec
+      : Math.max(0, durationSec - trimStartSec);
+  const qualitySummary = getExportQualitySummary(
+    outputFormat,
+    exportQuality,
+    effectiveDuration
+  );
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <View style={styles.backdrop}>
         <Pressable style={styles.dismissArea} onPress={onClose} />
 
-        <GlassSurface strong intensity={85} style={styles.sheet}>
+        <GlassSurface strong intensity={85} variant="sheet" style={styles.sheet}>
           <View style={styles.grabberWrap}>
             <View style={styles.grabber} />
           </View>
@@ -93,7 +118,7 @@ export function ExportSheet({
               accessibilityLabel="Đóng hộp thoại xuất file"
               style={({ pressed }) => [styles.closeBtn, pressed && { opacity: 0.7 }]}
             >
-              <Ionicons name="close" size={22} color={COLORS.labelSecondary} />
+              <Ionicons name="close" size={20} color={COLORS.labelSecondary} />
             </Pressable>
           </View>
 
@@ -104,7 +129,7 @@ export function ExportSheet({
               </Text>
             ) : (
               <>
-                <Text style={styles.sectionLabel}>Định dạng xuất</Text>
+                <Text style={styles.sectionLabel}>Định dạng</Text>
                 <View style={styles.formatGrid}>
                   {formats.map((f) => {
                     const active = outputFormat === f.id;
@@ -139,12 +164,49 @@ export function ExportSheet({
                   })}
                 </View>
 
+                <Text style={styles.sectionLabel}>Chất lượng xuất</Text>
+                <View style={styles.qualitySegment}>
+                  {EXPORT_QUALITY_OPTIONS.map((opt) => {
+                    const active = exportQuality === opt.id;
+                    return (
+                      <Pressable
+                        key={opt.id}
+                        disabled={rendering}
+                        onPress={() => onSelectQuality(opt.id)}
+                        style={[
+                          styles.qualityBtn,
+                          active && styles.qualityBtnActive,
+                          rendering && { opacity: 0.6 },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.qualityText,
+                            active && styles.qualityTextActive,
+                          ]}
+                        >
+                          {opt.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+
+                <View style={styles.specPill}>
+                  <Ionicons name="speedometer-outline" size={15} color={COLORS.accent} />
+                  <Text style={styles.specMono} numberOfLines={1}>
+                    {qualitySummary.specText}
+                  </Text>
+                  {qualitySummary.estimatedBytes ? (
+                    <Text style={styles.estMono}>
+                      {`~${formatBytes(qualitySummary.estimatedBytes)}`}
+                    </Text>
+                  ) : null}
+                </View>
+
                 {isViz ? (
                   <View style={styles.vizCard}>
-                    <Text style={styles.vizTitle}>Video Sóng Âm 9:16 (TikTok / Reels / Shorts)</Text>
-                    <Text style={styles.vizSub}>
-                      Tự động tạo video dọc 720×1280 với hiệu ứng sóng nhạc chạy theo giọng hát Studio.
-                    </Text>
+                    <Text style={styles.vizTitle}>Tùy chọn Video Sóng Âm 9:16</Text>
 
                     <View style={styles.styleRow}>
                       {(
@@ -183,18 +245,16 @@ export function ExportSheet({
                         />
                       ) : (
                         <View style={styles.bgPlaceholder}>
-                          <Ionicons name="color-palette-outline" size={20} color={COLORS.accent} />
+                          <Ionicons name="color-palette-outline" size={19} color={COLORS.accent} />
                         </View>
                       )}
 
                       <View style={{ flex: 1 }}>
                         <Text style={styles.bgName} numberOfLines={1}>
-                          {visualizerBgImage ? visualizerBgImage.name : 'Nền tối Studio mặc định'}
+                          {visualizerBgImage ? visualizerBgImage.name : 'Nền tối Studio'}
                         </Text>
                         <Text style={styles.bgHint}>
-                          {visualizerBgImage
-                            ? 'Tự phủ lớp tối mờ để sóng nhạc nổi bật'
-                            : 'Chọn ảnh bìa từ thư viện (tùy chọn)'}
+                          {visualizerBgImage ? 'Đã phủ lớp tối mờ' : 'Chọn ảnh bìa (tùy chọn)'}
                         </Text>
                       </View>
 
@@ -214,7 +274,7 @@ export function ExportSheet({
                         disabled={rendering}
                         style={({ pressed }) => [styles.bgPickBtn, pressed && { opacity: 0.78 }]}
                       >
-                        <Ionicons name="image-outline" size={17} color={COLORS.label} />
+                        <Ionicons name="image-outline" size={16} color={COLORS.label} />
                         <Text style={styles.bgPickText}>Ảnh</Text>
                       </Pressable>
                     </View>
@@ -234,7 +294,7 @@ export function ExportSheet({
                     fallbackLabel={
                       isViz
                         ? 'Đang dựng Video Sóng Âm 9:16...'
-                        : `Đang xuất ${outputFormat.toUpperCase()} chuẩn Studio...`
+                        : `Đang xuất ${outputFormat.toUpperCase()}...`
                     }
                     onCancel={onCancelRender}
                   />
@@ -253,7 +313,7 @@ export function ExportSheet({
                     />
                     <Text style={styles.renderBtnText}>
                       {isViz
-                        ? 'Tạo Video Sóng Âm 9:16'
+                        ? 'Tạo Video Sóng Âm'
                         : `Xuất ${outputFormat.toUpperCase()} ngay`}
                     </Text>
                   </Pressable>
@@ -272,21 +332,23 @@ export function ExportSheet({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.55)',
+    backgroundColor: 'rgba(2, 4, 10, 0.56)',
     justifyContent: 'flex-end',
   },
   dismissArea: {
     flex: 1,
   },
   sheet: {
-    maxHeight: '88%',
+    maxHeight: '90%',
     borderTopLeftRadius: RADIUS.sheet,
     borderTopRightRadius: RADIUS.sheet,
-    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopWidth: 1,
+    borderLeftWidth: StyleSheet.hairlineWidth,
+    borderRightWidth: StyleSheet.hairlineWidth,
     borderColor: COLORS.hairlineStrong,
-    paddingHorizontal: 16,
+    borderTopColor: COLORS.specularTop,
+    paddingHorizontal: 18,
     paddingBottom: 24,
-    ...SQUIRCLE,
   },
   grabberWrap: {
     alignItems: 'center',
@@ -294,10 +356,10 @@ const styles = StyleSheet.create({
     paddingBottom: 6,
   },
   grabber: {
-    width: 38,
+    width: 40,
     height: 5,
     borderRadius: 3,
-    backgroundColor: 'rgba(255, 255, 255, 0.28)',
+    backgroundColor: 'rgba(255, 255, 255, 0.30)',
   },
   header: {
     flexDirection: 'row',
@@ -310,9 +372,10 @@ const styles = StyleSheet.create({
     color: COLORS.label,
   },
   closeBtn: {
-    width: TOUCH.minSize,
-    height: TOUCH.minSize,
-    borderRadius: RADIUS.control,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: COLORS.glassPill,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -320,20 +383,22 @@ const styles = StyleSheet.create({
     flexGrow: 0,
   },
   emptyHint: {
-    ...TYPE.body,
-    color: COLORS.labelSecondary,
-    textAlign: 'center',
-    paddingVertical: 28,
-  },
-  sectionLabel: {
     ...TYPE.subheadline,
     color: COLORS.labelSecondary,
-    marginBottom: 10,
+    textAlign: 'center',
+    paddingVertical: 32,
+  },
+  sectionLabel: {
+    ...TYPE.footnote,
+    color: COLORS.labelSecondary,
+    fontWeight: '600',
+    marginBottom: 8,
+    marginLeft: 2,
   },
   formatGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: TOUCH.gap,
+    gap: 10,
     marginBottom: 16,
   },
   formatBtn: {
@@ -345,11 +410,10 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 8,
     paddingHorizontal: 12,
-    borderRadius: RADIUS.control,
-    backgroundColor: COLORS.surface,
+    borderRadius: RADIUS.pill,
+    backgroundColor: COLORS.glassPill,
     borderWidth: 1,
     borderColor: COLORS.hairline,
-    ...SQUIRCLE,
   },
   formatBtnActive: {
     backgroundColor: COLORS.accentSoft,
@@ -363,8 +427,64 @@ const styles = StyleSheet.create({
   formatTextActive: {
     color: COLORS.label,
   },
+  qualitySegment: {
+    flexDirection: 'row',
+    backgroundColor: COLORS.glassPill,
+    borderRadius: RADIUS.pill,
+    borderWidth: 1,
+    borderColor: COLORS.hairline,
+    padding: 4,
+    gap: 4,
+    marginBottom: 10,
+  },
+  qualityBtn: {
+    flex: 1,
+    minHeight: 38,
+    borderRadius: RADIUS.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  qualityBtnActive: {
+    backgroundColor: COLORS.glassPillActive,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255, 255, 255, 0.24)',
+  },
+  qualityText: {
+    ...TYPE.footnote,
+    color: COLORS.labelSecondary,
+    fontWeight: '600',
+  },
+  qualityTextActive: {
+    color: COLORS.label,
+    fontWeight: '700',
+  },
+  specPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: RADIUS.control,
+    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.hairline,
+    marginBottom: 16,
+    ...SQUIRCLE,
+  },
+  specMono: {
+    ...TYPE.caption,
+    ...TYPE.mono,
+    color: COLORS.labelSecondary,
+    flex: 1,
+  },
+  estMono: {
+    ...TYPE.caption,
+    ...TYPE.mono,
+    color: COLORS.accent,
+    fontWeight: '700',
+  },
   vizCard: {
-    backgroundColor: COLORS.surface,
+    backgroundColor: 'rgba(255, 255, 255, 0.05)',
     borderRadius: RADIUS.card,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: COLORS.hairline,
@@ -373,20 +493,14 @@ const styles = StyleSheet.create({
     ...SQUIRCLE,
   },
   vizTitle: {
-    ...TYPE.subheadline,
+    ...TYPE.footnote,
     color: COLORS.label,
     fontWeight: '600',
-    marginBottom: 4,
-  },
-  vizSub: {
-    ...TYPE.caption,
-    color: COLORS.labelSecondary,
-    lineHeight: 17,
-    marginBottom: 12,
+    marginBottom: 10,
   },
   styleRow: {
     flexDirection: 'row',
-    gap: TOUCH.gap,
+    gap: 10,
     marginBottom: 12,
   },
   styleBtn: {
@@ -396,11 +510,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    borderRadius: RADIUS.control,
-    backgroundColor: COLORS.stage,
+    borderRadius: RADIUS.pill,
+    backgroundColor: COLORS.glassPill,
     borderWidth: 1,
     borderColor: COLORS.hairline,
-    ...SQUIRCLE,
   },
   styleBtnActive: {
     backgroundColor: COLORS.accentSoft,
@@ -418,7 +531,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    backgroundColor: COLORS.stage,
+    backgroundColor: 'rgba(0, 0, 0, 0.22)',
     borderRadius: RADIUS.control,
     padding: 8,
     borderWidth: StyleSheet.hairlineWidth,
@@ -428,12 +541,12 @@ const styles = StyleSheet.create({
   bgThumb: {
     width: 44,
     height: 44,
-    borderRadius: 6,
+    borderRadius: 10,
   },
   bgPlaceholder: {
     width: 44,
     height: 44,
-    borderRadius: 6,
+    borderRadius: 10,
     backgroundColor: COLORS.accentSoft,
     alignItems: 'center',
     justifyContent: 'center',
@@ -448,21 +561,22 @@ const styles = StyleSheet.create({
     color: COLORS.labelTertiary,
   },
   bgIconBtn: {
-    width: TOUCH.minSize,
-    height: TOUCH.minSize,
+    width: 38,
+    height: 38,
     alignItems: 'center',
     justifyContent: 'center',
   },
   bgPickBtn: {
-    minHeight: TOUCH.minSize,
+    minHeight: 38,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 5,
-    paddingHorizontal: 12,
-    borderRadius: RADIUS.control,
-    backgroundColor: COLORS.surfaceElevated,
-    ...SQUIRCLE,
+    paddingHorizontal: 14,
+    borderRadius: RADIUS.pill,
+    backgroundColor: COLORS.glassPillActive,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.hairlineStrong,
   },
   bgPickText: {
     ...TYPE.footnote,
@@ -485,14 +599,18 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   renderBtn: {
-    minHeight: TOUCH.minSize + 4,
+    minHeight: 50,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    borderRadius: RADIUS.control,
+    borderRadius: RADIUS.pill,
     backgroundColor: COLORS.accentFill,
-    ...SQUIRCLE,
+    shadowColor: '#0A84FF',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.35,
+    shadowRadius: 14,
+    elevation: 6,
   },
   renderBtnText: {
     ...TYPE.headline,

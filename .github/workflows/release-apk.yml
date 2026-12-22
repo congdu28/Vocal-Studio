@@ -134,12 +134,18 @@ jobs:
             2. Mở file APK trên điện thoại Android để cài đặt (cho phép cài từ nguồn này nếu được hỏi).
             3. Chọn video quay hát hoặc file ghi âm bất kỳ — mọi thao tác xử lý âm thanh/video chạy trực tiếp trên máy bằng FFmpeg 9.0.2!
 
-            ### Điểm mới nổi bật ở bản v2.2
-            - **Xem trọn vẹn Video & nghe toàn bộ bài hát** — xóa bỏ hoàn toàn giới hạn nghe thử 15 giây!
-            - **Chỉnh sửa hiệu ứng REALTIME 0ms chuẩn phần mềm chuyên nghiệp** — kéo Volume, Reverb, Doubler, Echo, EQ, Compressor, Beat Sync, so sánh **Gốc | Studio** tức thì ngay trong lúc video đang phát!
-            - **Giao diện Pro Studio mới (CapCut / Logic Pro style, chuẩn Apple HIG)**: màn hình video tích hợp đèn **VU L/R trực tiếp**, thanh **timeline sóng âm toàn bài** kéo tua khung hình video, bảng chỉnh **4 tab liền mạch** (*Preset / Cơ bản / Âm sắc / Hiệu ứng*) ngay dưới video
-            - **Đổi Tone & Tách giọng toàn bài** tự động chạy nền và giữ nguyên vị trí đang phát
-            - Giữ trọn toàn bộ tính năng v2.1: **Video Sóng Âm 9:16**, **Lưu Thư viện 1 chạm**, **Preset cá nhân**, **Kéo cắt đoạn**, **Tiến trình / Hủy**, **Dọn bộ nhớ đệm**, **APK ARM64 siêu gọn (~59 MB)**!
+            ### Điểm mới nổi bật ở bản v2.3
+            - **Xuất file đa chất lượng (`Nhẹ / Chuẩn / Cao / Master`)** cho mọi định dạng kèm ước tính dung lượng trực quan:
+              - **MP4 Video:** 720p (`2.5 Mbps`) → 1080p (`5 Mbps`) → 1080p HQ (`8 Mbps`) → Gốc 4K+ (`AAC 320k`)
+              - **Video Sóng Âm 9:16:** `720×1280` 24/25fps → **Full HD `1080×1920` 30fps**
+              - **MP3:** `128k / 192k / 256k / 320k`
+              - **WAV:** `16-bit 44.1kHz` → `24-bit 48kHz Master`
+            - **Đại tu giao diện Soft Glass / Liquid Glass (phong cách iOS 26)**:
+              - Nền tối chiều sâu dịu mắt với ánh sáng tán xạ mềm
+              - Vật liệu kính mờ nổi khối có viền sáng tinh tế (specular sheen)
+              - **Thanh điều hướng nổi dạng viên thuốc** + màn hình mở đầu tối giản không rối mắt
+              - Hợp nhất **Video + Timeline** trong 1 thẻ kính liền mạch, dọn gọn chữ thừa ở bảng chỉnh 4 tab
+            - Giữ trọn toàn bộ sức mạnh v2.2/v2.1: **Xem trọn video & chỉnh Realtime 0ms**, **Gốc | Studio tức thì**, **Video Sóng Âm 9:16**, **Lưu Thư viện 1 chạm**, **Preset cá nhân**, **Dọn Cache**, **APK ARM64 siêu gọn (~59 MB)**!
           files: ${{ steps.apk.outputs.apk_name }}
           draft: false
           prerelease: false

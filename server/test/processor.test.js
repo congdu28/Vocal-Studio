@@ -342,8 +342,46 @@ async function runTests() {
     createdFiles.push(path.basename(prepJson.vocalAudioUrl));
     console.log(`   OK: prepared realtime audio ${prepJson.vocalAudioUrl}, duration=${prepJson.probe.duration}s`);
 
+    // Test 10: Multi-quality exports (WAV master 24-bit 48kHz, MP3 compact 128k, Visualizer high 1080x1920)
+    console.log('11. Testing multi-quality exports (WAV master, MP3 compact, Visualizer high 1080x1920)...');
+    const wavForm = new FormData();
+    wavForm.append('media', new Blob([fs.readFileSync(vocalWav)], { type: 'audio/wav' }), 'vocal.wav');
+    wavForm.append('outputFormat', 'wav');
+    wavForm.append('quality', 'master');
+    wavForm.append('params', JSON.stringify({ presetId: 'acoustic' }));
+    const wavRes = await fetch(`${baseUrl}/api/render`, { method: 'POST', body: wavForm });
+    const wavJson = await wavRes.json();
+    assert.strictEqual(wavRes.status, 200, `WAV master failed: ${JSON.stringify(wavJson)}`);
+    assert.strictEqual(wavJson.format, 'wav');
+    createdFiles.push(wavJson.filename);
+
+    const mp3cForm = new FormData();
+    mp3cForm.append('media', new Blob([fs.readFileSync(vocalWav)], { type: 'audio/wav' }), 'vocal.wav');
+    mp3cForm.append('outputFormat', 'mp3');
+    mp3cForm.append('quality', 'compact');
+    mp3cForm.append('params', JSON.stringify({ presetId: 'acoustic' }));
+    const mp3cRes = await fetch(`${baseUrl}/api/render`, { method: 'POST', body: mp3cForm });
+    const mp3cJson = await mp3cRes.json();
+    assert.strictEqual(mp3cRes.status, 200, `MP3 compact failed: ${JSON.stringify(mp3cJson)}`);
+    assert(wavJson.sizeBytes > mp3cJson.sizeBytes * 5, 'WAV master must be much larger than MP3 compact');
+    createdFiles.push(mp3cJson.filename);
+
+    const vizHdForm = new FormData();
+    vizHdForm.append('media', new Blob([fs.readFileSync(vocalWav)], { type: 'audio/wav' }), 'vocal.wav');
+    vizHdForm.append('style', 'wave');
+    vizHdForm.append('quality', 'high');
+    vizHdForm.append('params', JSON.stringify({ presetId: 'ballad' }));
+    const vizHdRes = await fetch(`${baseUrl}/api/visualizer`, { method: 'POST', body: vizHdForm });
+    const vizHdJson = await vizHdRes.json();
+    assert.strictEqual(vizHdRes.status, 200, `Visualizer high failed: ${JSON.stringify(vizHdJson)}`);
+    const vizHdProbe = await probeMedia(path.resolve(__dirname, '../tmp', vizHdJson.filename));
+    assert.strictEqual(vizHdProbe.width, 1080);
+    assert.strictEqual(vizHdProbe.height, 1920);
+    createdFiles.push(vizHdJson.filename);
+    console.log(`   OK: WAV master=${wavJson.sizeBytes}B, MP3 compact=${mp3cJson.sizeBytes}B, viz HD=${vizHdProbe.width}x${vizHdProbe.height}`);
+
     console.log('');
-    console.log('✅ ALL V2.2 SERVER TESTS PASSED!');
+    console.log('✅ ALL V2.3 SERVER TESTS PASSED!');
   } finally {
     server.close();
     for (const f of createdFiles) {

@@ -309,11 +309,12 @@ const styles = StyleSheet.create({
   btnSecondary: {
     minHeight: TOUCH.minSize,
     paddingHorizontal: 18,
-    borderRadius: RADIUS.control,
-    backgroundColor: COLORS.surfaceElevated,
+    borderRadius: RADIUS.pill,
+    backgroundColor: COLORS.glassPill,
+    borderWidth: 1,
+    borderColor: COLORS.hairline,
     alignItems: 'center',
     justifyContent: 'center',
-    ...SQUIRCLE,
   },
   btnSecondaryText: {
     ...TYPE.subheadline,
@@ -327,9 +328,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    borderRadius: RADIUS.control,
+    borderRadius: RADIUS.pill,
     backgroundColor: COLORS.accentFill,
-    ...SQUIRCLE,
   },
   btnPrimaryText: {
     ...TYPE.subheadline,

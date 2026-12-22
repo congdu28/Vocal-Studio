@@ -112,12 +112,13 @@ export function MediaPickerCard({
 
 const styles = StyleSheet.create({
   card: {
-    backgroundColor: COLORS.surface,
+    backgroundColor: COLORS.glassCard,
     borderRadius: RADIUS.card,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderWidth: 1,
     borderColor: COLORS.hairline,
-    padding: 14,
-    marginBottom: 12,
+    borderTopColor: 'rgba(255, 255, 255, 0.17)',
+    padding: 16,
+    marginBottom: 14,
     ...SQUIRCLE,
   },
   cardSelected: {
@@ -200,12 +201,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    paddingHorizontal: 14,
-    borderRadius: RADIUS.control,
-    backgroundColor: COLORS.surfaceElevated,
-    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 16,
+    borderRadius: RADIUS.pill,
+    backgroundColor: COLORS.glassPill,
+    borderWidth: 1,
     borderColor: COLORS.hairlineStrong,
-    ...SQUIRCLE,
   },
   btnPressed: {
     opacity: 0.78,

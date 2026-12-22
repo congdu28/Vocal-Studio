@@ -394,17 +394,32 @@ async function renderPreview({
   };
 }
 
+function normalizeQuality(raw) {
+  const q = String(raw || 'standard').toLowerCase();
+  if (q === 'compact' || q === 'standard' || q === 'high' || q === 'master') return q;
+  return 'standard';
+}
+
 async function renderFull({
   inputPath,
   beatPath = null,
   params: rawParams = {},
   outputFormat = 'mp4',
+  quality: rawQuality = 'standard',
 }) {
   ensureTmpDir();
   const probe = await probeMedia(inputPath);
   if (!probe.hasAudio) {
     throw new Error('File không có kênh âm thanh để xử lý.');
   }
+
+  const quality = normalizeQuality(rawQuality);
+  const audioBitrate =
+    quality === 'compact' ? '128k' : quality === 'standard' ? '192k' : quality === 'high' ? '256k' : '320k';
+  const wavCodec = quality === 'high' || quality === 'master' ? 'pcm_s24le' : 'pcm_s16le';
+  const wavRate = quality === 'standard' || quality === 'master' ? '48000' : '44100';
+  const crf = quality === 'compact' ? '26' : quality === 'standard' ? '22' : quality === 'high' ? '19' : '17';
+  const maxDim = Math.max(probe.width || 0, probe.height || 0);
 
   const params = normalizeParams(rawParams);
   const canOutputVideo = probe.hasVideo && outputFormat === 'mp4';
@@ -415,9 +430,21 @@ async function renderFull({
       : 'mp3';
 
   const hasTrim = params.trimStart > 0 || (params.trimEnd > 0 && params.trimEnd < (probe.duration || Infinity));
-  // Chỉ stream-copy khi codec gốc tương thích chuẩn MP4 (h264/hevc/mpeg4); các codec khác (vp8/vp9/wmv3/mpeg2/mjpeg...) tự transcode libx264
+  // Chỉ stream-copy khi codec gốc tương thích chuẩn MP4 (h264/hevc/mpeg4) và phù hợp chất lượng yêu cầu
   const mp4CopySafeCodecs = ['h264', 'hevc', 'mpeg4'];
-  const canCopyVideo = canOutputVideo && !hasTrim && mp4CopySafeCodecs.includes((probe.videoCodec || '').toLowerCase());
+  const isCopySafe = mp4CopySafeCodecs.includes((probe.videoCodec || '').toLowerCase());
+  const canCopyVideo =
+    canOutputVideo &&
+    !hasTrim &&
+    isCopySafe &&
+    quality !== 'compact' &&
+    (quality === 'master' || maxDim <= 1920);
+  const needsScale =
+    canOutputVideo &&
+    !canCopyVideo &&
+    ((quality === 'compact' && maxDim > 1280) ||
+      ((quality === 'standard' || quality === 'high') && maxDim > 1920));
+  const scaleBound = quality === 'compact' ? 1280 : 1920;
   const trimStart = params.trimStart;
   const trimDuration = params.trimEnd > params.trimStart
     ? params.trimEnd - params.trimStart
@@ -489,15 +516,21 @@ async function renderFull({
       }
 
       if (!canCopyVideo) {
-        args.push('-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p');
+        if (needsScale) {
+          args.push(
+            '-vf',
+            `scale=w='if(gt(iw,ih),min(${scaleBound},iw),-2)':h='if(gt(iw,ih),-2,min(${scaleBound},ih))'`
+          );
+        }
+        args.push('-c:v', 'libx264', '-preset', 'veryfast', '-crf', crf, '-pix_fmt', 'yuv420p');
       } else {
         args.push('-c:v', 'copy');
       }
 
       args.push(
         '-c:a', 'aac',
-        '-b:a', '256k',
-        '-ar', '44100',
+        '-b:a', audioBitrate,
+        '-ar', quality === 'master' ? '48000' : '44100',
         '-movflags', '+faststart',
         '-shortest',
         outPath
@@ -516,9 +549,9 @@ async function renderFull({
       }
       args.push('-filter_complex', filterComplex, '-map', `[${outputLabel}]`, '-vn');
       if (finalFormat === 'wav') {
-        args.push('-c:a', 'pcm_s16le', '-ar', '44100', '-ac', '2', outPath);
+        args.push('-c:a', wavCodec, '-ar', wavRate, '-ac', '2', outPath);
       } else {
-        args.push('-c:a', 'libmp3lame', '-b:a', '320k', '-ar', '44100', '-ac', '2', outPath);
+        args.push('-c:a', 'libmp3lame', '-b:a', audioBitrate, '-ar', '44100', '-ac', '2', outPath);
       }
     }
 
@@ -553,12 +586,23 @@ async function renderVisualizer({
   bgImagePath = null,
   params: rawParams = {},
   style = 'wave',
+  quality: rawQuality = 'standard',
 }) {
   ensureTmpDir();
   const probe = await probeMedia(inputPath);
   if (!probe.hasAudio) {
     throw new Error('File không có kênh âm thanh để tạo Video Sóng Âm.');
   }
+
+  const quality = normalizeQuality(rawQuality);
+  const vizSpec =
+    quality === 'compact'
+      ? { width: 720, height: 1280, fps: 24, crf: '26', aBitrate: '128k', ar: '44100' }
+      : quality === 'high'
+        ? { width: 1080, height: 1920, fps: 30, crf: '20', aBitrate: '256k', ar: '44100' }
+        : quality === 'master'
+          ? { width: 1080, height: 1920, fps: 30, crf: '17', aBitrate: '320k', ar: '48000' }
+          : { width: 720, height: 1280, fps: 25, crf: '22', aBitrate: '192k', ar: '44100' };
 
   const params = normalizeParams(rawParams);
   const hasTrim = params.trimStart > 0 || (params.trimEnd > 0 && params.trimEnd < (probe.duration || Infinity));
@@ -599,11 +643,14 @@ async function renderVisualizer({
     const viz = buildVisualizerFilterComplex({
       hasBgImage,
       style: style === 'bars' ? 'bars' : 'wave',
+      width: vizSpec.width,
+      height: vizSpec.height,
+      fps: vizSpec.fps,
     });
 
     const vizArgs = ['-y'];
     if (hasBgImage) {
-      vizArgs.push('-loop', '1', '-framerate', '25', '-i', bgImagePath);
+      vizArgs.push('-loop', '1', '-framerate', String(vizSpec.fps), '-i', bgImagePath);
     }
     vizArgs.push(
       '-i', tempWav,
@@ -612,11 +659,11 @@ async function renderVisualizer({
       '-map', viz.audioMap,
       '-c:v', 'libx264',
       '-preset', 'veryfast',
-      '-crf', '21',
+      '-crf', vizSpec.crf,
       '-pix_fmt', 'yuv420p',
       '-c:a', 'aac',
-      '-b:a', '256k',
-      '-ar', '44100',
+      '-b:a', vizSpec.aBitrate,
+      '-ar', vizSpec.ar,
       '-movflags', '+faststart',
       '-shortest',
       outPath

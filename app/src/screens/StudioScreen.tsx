@@ -17,6 +17,7 @@ import { pickAnyMediaFile, pickImageFromGallery, pickVideoFromGallery } from '..
 import {
   AiCapabilities,
   EngineMode,
+  ExportQuality,
   OutputFormat,
   ProcessingProgress,
   ReleaseInfo,
@@ -55,7 +56,8 @@ import {
   RealtimeAudioHost,
   RealtimeTickEvent,
 } from '../components/RealtimeAudioHost';
-import { GlassSurface } from '../components/GlassSurface';
+import { AmbientBackdrop } from '../components/AmbientBackdrop';
+import { GlassSurface, SoftGlassCard } from '../components/GlassSurface';
 import { StudioStage } from '../components/StudioStage';
 import { WaveformView } from '../components/WaveformView';
 import { StudioEditorDock } from '../components/StudioEditorDock';
@@ -101,6 +103,7 @@ export function StudioScreen() {
 
   const [exportOpen, setExportOpen] = useState(false);
   const [outputFormat, setOutputFormat] = useState<OutputFormat>('mp4');
+  const [exportQuality, setExportQuality] = useState<ExportQuality>('standard');
   const [visualizerStyle, setVisualizerStyle] = useState<VisualizerStyle>('wave');
   const [visualizerBgImage, setVisualizerBgImage] = useState<SelectedMedia | null>(null);
 
@@ -712,6 +715,7 @@ export function StudioScreen() {
               bgImage: visualizerBgImage,
               params: finalParams,
               style: visualizerStyle,
+              quality: exportQuality,
               onProgress: setRenderProgress,
               onCancelReady: (fn) => {
                 renderCancelRef.current = fn;
@@ -728,6 +732,7 @@ export function StudioScreen() {
                 : outputFormat === 'mp4'
                   ? 'mp3'
                   : outputFormat,
+              quality: exportQuality,
               onProgress: setRenderProgress,
               onCancelReady: (fn) => {
                 renderCancelRef.current = fn;
@@ -766,12 +771,16 @@ export function StudioScreen() {
 
   const canUndo = pastHistory.length > 0;
   const canRedo = futureHistory.length > 0;
-  const topToolbarHeight = 60;
-  const tabBarHeight = 66 + Math.max(insets.bottom, 6);
+  const topToolbarHeight = 62;
+  const tabBottomOffset = Math.max(insets.bottom, 12);
+  const tabBarHeight = 62;
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
       <View style={styles.root}>
+        {/* Atmospheric Soft Glass Midnight Backdrop */}
+        <AmbientBackdrop />
+
         {/* Always-mounted 0ms Realtime Web Audio DSP Engine */}
         <RealtimeAudioHost
           ref={audioEngineRef}
@@ -788,8 +797,8 @@ export function StudioScreen() {
           contentContainerStyle={[
             styles.scrollContent,
             {
-              paddingTop: topToolbarHeight + 10,
-              paddingBottom: tabBarHeight + 28,
+              paddingTop: topToolbarHeight + 12,
+              paddingBottom: tabBarHeight + tabBottomOffset + 28,
             },
           ]}
           keyboardShouldPersistTaps="handled"
@@ -827,20 +836,19 @@ export function StudioScreen() {
               </Pressable>
             ) : null}
 
-            {/* TAB 1: PRO REALTIME STUDIO */}
+            {/* TAB 1: PRO REALTIME STUDIO (Zen when empty, Unified Liquid Glass when loaded) */}
             {activeTab === 'studio' ? (
-              <>
+              !media ? (
                 <StudioStage
-                  media={media}
-                  videoPlayer={videoPlayer}
-                  videoError={videoError}
-                  isPlaying={isPlaying}
-                  isReady={rtReady}
-                  preparing={rtPreparing}
-                  preparingLabel={rtPreparingLabel}
+                  media={null}
+                  videoPlayer={null}
+                  videoError={false}
+                  isPlaying={false}
+                  isReady={false}
+                  preparing={false}
                   monitorMode={monitorMode}
-                  peakL={peakL}
-                  peakR={peakR}
+                  peakL={0}
+                  peakR={0}
                   onTogglePlay={handleTogglePlay}
                   onChangeMonitorMode={handleChangeMonitorMode}
                   onPickMedia={handlePickMedia}
@@ -848,65 +856,87 @@ export function StudioScreen() {
                   onGoRecord={() => setActiveTab('record')}
                   onClearMedia={() => setMedia(null)}
                 />
-
-                {rtPreparing && !rtReady ? (
-                  <View style={{ marginTop: 12 }}>
-                    <ProcessingProgressCard
-                      progress={rtProgress}
-                      fallbackLabel={rtPreparingLabel}
-                      onCancel={() => rtCancelRef.current?.()}
-                      compact
+              ) : (
+                <>
+                  {/* Unified Stage + Full-Length Timeline inside ONE Soft Glass Hero */}
+                  <SoftGlassCard style={styles.unifiedHero}>
+                    <StudioStage
+                      media={media}
+                      videoPlayer={videoPlayer}
+                      videoError={videoError}
+                      isPlaying={isPlaying}
+                      isReady={rtReady}
+                      preparing={rtPreparing}
+                      preparingLabel={rtPreparingLabel}
+                      monitorMode={monitorMode}
+                      peakL={peakL}
+                      peakR={peakR}
+                      onTogglePlay={handleTogglePlay}
+                      onChangeMonitorMode={handleChangeMonitorMode}
+                      onPickMedia={handlePickMedia}
+                      onPickVideo={handlePickVideo}
+                      onGoRecord={() => setActiveTab('record')}
+                      onClearMedia={() => setMedia(null)}
                     />
-                  </View>
-                ) : null}
 
-                {media ? (
-                  <WaveformView
-                    mediaName={media.name}
-                    peaks={waveformPeaks}
-                    durationSec={durationSec}
-                    currentTimeSec={currentTimeSec}
-                    trimStartSec={params.trimStart}
-                    trimEndSec={params.trimEnd}
-                    isPlaying={isPlaying}
-                    isReady={rtReady}
-                    preparing={rtPreparing}
-                    monitorMode={monitorMode}
-                    onTogglePlay={handleTogglePlay}
-                    onSkipBy={handleSkipBy}
-                    onSeekSec={handleSeekSec}
-                    onChangeTrim={handleWaveformTrimChange}
-                    onCommitTrim={commitPendingHistory}
+                    <WaveformView
+                      mediaName={media.name}
+                      peaks={waveformPeaks}
+                      durationSec={durationSec}
+                      currentTimeSec={currentTimeSec}
+                      trimStartSec={params.trimStart}
+                      trimEndSec={params.trimEnd}
+                      isPlaying={isPlaying}
+                      isReady={rtReady}
+                      preparing={rtPreparing}
+                      monitorMode={monitorMode}
+                      onTogglePlay={handleTogglePlay}
+                      onSkipBy={handleSkipBy}
+                      onSeekSec={handleSeekSec}
+                      onChangeTrim={handleWaveformTrimChange}
+                      onCommitTrim={commitPendingHistory}
+                    />
+                  </SoftGlassCard>
+
+                  {rtPreparing && !rtReady ? (
+                    <View style={{ marginTop: 14 }}>
+                      <ProcessingProgressCard
+                        progress={rtProgress}
+                        fallbackLabel={rtPreparingLabel}
+                        onCancel={() => rtCancelRef.current?.()}
+                        compact
+                      />
+                    </View>
+                  ) : null}
+
+                  {errorMsg ? (
+                    <View style={styles.errorBox}>
+                      <Ionicons name="alert-circle-outline" size={18} color={COLORS.dangerText} />
+                      <Text style={styles.errorText}>{errorMsg}</Text>
+                    </View>
+                  ) : null}
+
+                  <StudioEditorDock
+                    presets={allPresets}
+                    customPresetsCount={customPresets.length}
+                    params={params}
+                    beat={beat}
+                    trimStartText={trimStartText}
+                    trimEndText={trimEndText}
+                    aiCapabilities={aiCapabilities}
+                    onSelectPreset={handleSelectPreset}
+                    onOpenSavePreset={() => setSavePresetModalOpen(true)}
+                    onUpdateParam={updateParam}
+                    onCommitHistory={commitPendingHistory}
+                    onPitchCommit={handlePitchCommit}
+                    onIsolateToggle={handleIsolateToggle}
+                    onSelectBeat={(nextBeat) => setBeat(nextBeat)}
+                    onTrimStartChange={handleTrimStartTextChange}
+                    onTrimEndChange={handleTrimEndTextChange}
+                    onResetPreset={handleResetPreset}
                   />
-                ) : null}
-
-                {errorMsg ? (
-                  <View style={styles.errorBox}>
-                    <Ionicons name="alert-circle-outline" size={18} color={COLORS.dangerText} />
-                    <Text style={styles.errorText}>{errorMsg}</Text>
-                  </View>
-                ) : null}
-
-                <StudioEditorDock
-                  presets={allPresets}
-                  customPresetsCount={customPresets.length}
-                  params={params}
-                  beat={beat}
-                  trimStartText={trimStartText}
-                  trimEndText={trimEndText}
-                  aiCapabilities={aiCapabilities}
-                  onSelectPreset={handleSelectPreset}
-                  onOpenSavePreset={() => setSavePresetModalOpen(true)}
-                  onUpdateParam={updateParam}
-                  onCommitHistory={commitPendingHistory}
-                  onPitchCommit={handlePitchCommit}
-                  onIsolateToggle={handleIsolateToggle}
-                  onSelectBeat={(nextBeat) => setBeat(nextBeat)}
-                  onTrimStartChange={handleTrimStartTextChange}
-                  onTrimEndChange={handleTrimEndTextChange}
-                  onResetPreset={handleResetPreset}
-                />
-              </>
+                </>
+              )
             ) : null}
 
             {/* TAB 2: RECORD */}
@@ -945,109 +975,119 @@ export function StudioScreen() {
           </View>
         </ScrollView>
 
-        {/* TRANSLUCENT TOP TOOLBAR (Apple HIG Glass) */}
+        {/* AIRY LIQUID GLASS TOP HEADER */}
         <GlassSurface
-          intensity={70}
+          intensity={58}
+          variant="bar"
           style={[styles.topToolbar, { height: topToolbarHeight }]}
           contentStyle={styles.topToolbarContent}
         >
           <View style={styles.brandGroup}>
             <Text style={styles.brandTitle}>Vocal Studio</Text>
-            <View style={styles.verPill}>
-              <Text style={styles.verPillText}>{APP_VERSION}</Text>
-            </View>
           </View>
 
           <View style={styles.toolbarActions}>
-            <Pressable
-              onPress={handleUndo}
-              disabled={!canUndo}
-              accessibilityLabel="Hoàn tác"
-              style={({ pressed }) => [
-                styles.toolbarIconBtn,
-                !canUndo && styles.disabledIcon,
-                pressed && { opacity: 0.7 },
-              ]}
-            >
-              <Ionicons name="arrow-undo-outline" size={20} color={COLORS.label} />
-            </Pressable>
+            {media ? (
+              <>
+                <Pressable
+                  onPress={handleUndo}
+                  disabled={!canUndo}
+                  accessibilityLabel="Hoàn tác"
+                  style={({ pressed }) => [
+                    styles.toolbarIconBtn,
+                    !canUndo && styles.disabledIcon,
+                    pressed && { opacity: 0.7 },
+                  ]}
+                >
+                  <Ionicons name="arrow-undo-outline" size={19} color={COLORS.label} />
+                </Pressable>
 
-            <Pressable
-              onPress={handleRedo}
-              disabled={!canRedo}
-              accessibilityLabel="Làm lại"
-              style={({ pressed }) => [
-                styles.toolbarIconBtn,
-                !canRedo && styles.disabledIcon,
-                pressed && { opacity: 0.7 },
-              ]}
-            >
-              <Ionicons name="arrow-redo-outline" size={20} color={COLORS.label} />
-            </Pressable>
+                <Pressable
+                  onPress={handleRedo}
+                  disabled={!canRedo}
+                  accessibilityLabel="Làm lại"
+                  style={({ pressed }) => [
+                    styles.toolbarIconBtn,
+                    !canRedo && styles.disabledIcon,
+                    pressed && { opacity: 0.7 },
+                  ]}
+                >
+                  <Ionicons name="arrow-redo-outline" size={19} color={COLORS.label} />
+                </Pressable>
+              </>
+            ) : null}
 
             <Pressable
               onPress={() => setExportOpen(true)}
               accessibilityLabel="Xuất file Studio"
               style={({ pressed }) => [
                 styles.exportBtn,
+                !media && styles.exportBtnMuted,
                 pressed && { opacity: 0.85 },
               ]}
             >
-              <Ionicons name="share-outline" size={18} color="#FFFFFF" />
+              <Ionicons name="share-outline" size={17} color="#FFFFFF" />
               <Text style={styles.exportText}>Xuất</Text>
             </Pressable>
           </View>
         </GlassSurface>
 
-        {/* TRANSLUCENT BOTTOM TAB BAR (Apple HIG Glass) */}
-        <GlassSurface
-          intensity={75}
-          style={[styles.tabBar, { height: tabBarHeight, paddingBottom: Math.max(insets.bottom, 6) }]}
-          contentStyle={styles.tabBarContent}
-        >
-          {(
-            [
-              { id: 'studio', label: 'Studio', icon: 'options-outline', activeIcon: 'options' },
-              { id: 'record', label: 'Thu Âm', icon: 'mic-outline', activeIcon: 'mic' },
-              { id: 'separate', label: 'Tách AI', icon: 'git-branch-outline', activeIcon: 'git-branch' },
-              { id: 'settings', label: 'Cài đặt', icon: 'settings-outline', activeIcon: 'settings' },
-            ] as const
-          ).map((tab) => {
-            const active = activeTab === tab.id;
-            const showDot = tab.id === 'settings' && releaseInfo?.hasUpdate;
-            return (
-              <Pressable
-                key={tab.id}
-                onPress={() => setActiveTab(tab.id)}
-                style={styles.tabItem}
-              >
-                <View style={styles.tabIconWrap}>
-                  <Ionicons
-                    name={active ? tab.activeIcon : tab.icon}
-                    size={22}
-                    color={active ? COLORS.accent : COLORS.labelTertiary}
-                  />
-                  {showDot ? <View style={styles.tabDot} /> : null}
-                </View>
-                <Text
-                  style={[
-                    styles.tabLabel,
-                    { color: active ? COLORS.accent : COLORS.labelTertiary },
-                  ]}
+        {/* FLOATING LIQUID GLASS TAB CAPSULE (iOS 26 style) */}
+        <View style={[styles.tabCapsuleWrap, { bottom: tabBottomOffset }]} pointerEvents="box-none">
+          <GlassSurface
+            intensity={72}
+            variant="pill"
+            style={[styles.tabCapsule, { height: tabBarHeight }]}
+            contentStyle={styles.tabBarContent}
+          >
+            {(
+              [
+                { id: 'studio', label: 'Studio', icon: 'options-outline', activeIcon: 'options' },
+                { id: 'record', label: 'Thu Âm', icon: 'mic-outline', activeIcon: 'mic' },
+                { id: 'separate', label: 'Tách AI', icon: 'git-branch-outline', activeIcon: 'git-branch' },
+                { id: 'settings', label: 'Cài đặt', icon: 'settings-outline', activeIcon: 'settings' },
+              ] as const
+            ).map((tab) => {
+              const active = activeTab === tab.id;
+              const showDot = tab.id === 'settings' && releaseInfo?.hasUpdate;
+              return (
+                <Pressable
+                  key={tab.id}
+                  onPress={() => setActiveTab(tab.id)}
+                  style={[styles.tabItem, active && styles.tabItemActive]}
                 >
-                  {tab.label}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </GlassSurface>
+                  <View style={styles.tabIconWrap}>
+                    <Ionicons
+                      name={active ? tab.activeIcon : tab.icon}
+                      size={20}
+                      color={active ? COLORS.accent : COLORS.labelSecondary}
+                    />
+                    {showDot ? <View style={styles.tabDot} /> : null}
+                  </View>
+                  <Text
+                    style={[
+                      styles.tabLabel,
+                      { color: active ? COLORS.label : COLORS.labelTertiary },
+                    ]}
+                  >
+                    {tab.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </GlassSurface>
+        </View>
       </View>
 
       {/* Export Bottom Sheet */}
       <ExportSheet
         visible={exportOpen}
         media={media}
+        durationSec={durationSec || media?.durationSec || 0}
+        trimStartSec={params.trimStart}
+        trimEndSec={params.trimEnd}
         outputFormat={outputFormat}
+        exportQuality={exportQuality}
         visualizerStyle={visualizerStyle}
         visualizerBgImage={visualizerBgImage}
         rendering={renderLoading}
@@ -1055,6 +1095,7 @@ export function StudioScreen() {
         renderResult={renderResult}
         errorMsg={errorMsg}
         onSelectFormat={setOutputFormat}
+        onSelectQuality={setExportQuality}
         onSelectVisualizerStyle={setVisualizerStyle}
         onPickVisualizerBg={handlePickVisualizerBg}
         onClearVisualizerBg={() => setVisualizerBgImage(null)}
@@ -1102,7 +1143,10 @@ const styles = StyleSheet.create({
   },
   innerContainer: {
     width: '100%',
-    maxWidth: 720,
+    maxWidth: 700,
+  },
+  unifiedHero: {
+    overflow: 'hidden',
   },
   topToolbar: {
     position: 'absolute',
@@ -1110,7 +1154,7 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: COLORS.hairline,
+    borderBottomColor: 'rgba(255, 255, 255, 0.08)',
     zIndex: 20,
   },
   topToolbarContent: {
@@ -1118,8 +1162,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 14,
-    maxWidth: 752,
+    paddingHorizontal: 16,
+    maxWidth: 732,
     width: '100%',
     alignSelf: 'center',
   },
@@ -1130,49 +1174,51 @@ const styles = StyleSheet.create({
   },
   brandTitle: {
     ...TYPE.headline,
+    fontSize: 19,
     color: COLORS.label,
     fontWeight: '700',
-  },
-  verPill: {
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: 6,
-    backgroundColor: COLORS.surfaceElevated,
-    ...SQUIRCLE,
-  },
-  verPillText: {
-    ...TYPE.micro,
-    ...TYPE.mono,
-    color: COLORS.labelSecondary,
+    letterSpacing: -0.3,
   },
   toolbarActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: TOUCH.gap,
+    gap: 10,
   },
   toolbarIconBtn: {
-    width: TOUCH.minSize,
-    height: TOUCH.minSize,
-    borderRadius: RADIUS.control,
-    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: COLORS.glassPill,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.hairline,
     alignItems: 'center',
     justifyContent: 'center',
-    ...SQUIRCLE,
   },
   disabledIcon: {
-    opacity: 0.32,
+    opacity: 0.3,
   },
   exportBtn: {
-    minWidth: TOUCH.minSize,
-    minHeight: TOUCH.minSize,
+    minWidth: 78,
+    minHeight: 40,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    paddingHorizontal: 14,
-    borderRadius: RADIUS.control,
+    paddingHorizontal: 16,
+    borderRadius: RADIUS.pill,
     backgroundColor: COLORS.accentFill,
-    ...SQUIRCLE,
+    shadowColor: '#0A84FF',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.32,
+    shadowRadius: 8,
+    elevation: 4,
+  },
+  exportBtnMuted: {
+    backgroundColor: COLORS.glassPill,
+    borderWidth: 1,
+    borderColor: COLORS.hairline,
+    shadowOpacity: 0,
+    elevation: 0,
   },
   exportText: {
     ...TYPE.subheadline,
@@ -1185,12 +1231,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 10,
     backgroundColor: COLORS.accentSoft,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderWidth: 1,
     borderColor: COLORS.accentBorder,
-    borderRadius: RADIUS.card,
-    paddingHorizontal: 14,
-    marginBottom: 10,
-    ...SQUIRCLE,
+    borderRadius: RADIUS.pill,
+    paddingHorizontal: 16,
+    marginBottom: 12,
   },
   updateBannerText: {
     ...TYPE.footnote,
@@ -1208,10 +1253,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 10,
     backgroundColor: COLORS.warningSoft,
-    borderRadius: RADIUS.card,
-    paddingHorizontal: 14,
-    marginBottom: 10,
-    ...SQUIRCLE,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255, 214, 10, 0.35)',
+    borderRadius: RADIUS.pill,
+    paddingHorizontal: 16,
+    marginBottom: 12,
   },
   offlineBannerText: {
     ...TYPE.footnote,
@@ -1225,6 +1271,8 @@ const styles = StyleSheet.create({
     padding: 12,
     borderRadius: RADIUS.control,
     backgroundColor: COLORS.recordRedSoft,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255, 69, 58, 0.35)',
     marginTop: 12,
     ...SQUIRCLE,
   },
@@ -1233,32 +1281,43 @@ const styles = StyleSheet.create({
     color: '#FFB4AE',
     flex: 1,
   },
-  tabBar: {
+  tabCapsuleWrap: {
     position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: COLORS.hairline,
-    zIndex: 20,
+    left: 16,
+    right: 16,
+    alignItems: 'center',
+    zIndex: 25,
+  },
+  tabCapsule: {
+    width: '100%',
+    maxWidth: 420,
+    borderRadius: RADIUS.pill,
+    borderWidth: 1,
+    borderColor: COLORS.hairlineStrong,
+    borderTopColor: COLORS.specularTop,
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.45,
+    shadowRadius: 22,
+    elevation: 14,
   },
   tabBarContent: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-around',
-    maxWidth: 720,
-    width: '100%',
-    alignSelf: 'center',
-    paddingHorizontal: 8,
+    justifyContent: 'space-between',
+    paddingHorizontal: 6,
   },
   tabItem: {
     flex: 1,
-    minHeight: TOUCH.minSize,
-    minWidth: TOUCH.minSize,
+    minHeight: 48,
+    borderRadius: RADIUS.pill,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 3,
+    gap: 2,
+  },
+  tabItemActive: {
+    backgroundColor: COLORS.accentSoft,
   },
   tabIconWrap: {
     position: 'relative',

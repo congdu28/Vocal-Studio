@@ -1,4 +1,5 @@
 import {
+  ExportQuality,
   OutputFormat,
   PreviewResponse,
   ProbeInfo,
@@ -73,6 +74,7 @@ export async function localRender(_options: {
   beat?: SelectedMedia | null;
   params: StudioParams;
   outputFormat: OutputFormat;
+  quality?: ExportQuality;
   onProgress?: (p: ProcessingProgress) => void;
   onCancelReady?: (cancelFn: () => void) => void;
 }): Promise<RenderResponse> {
@@ -85,6 +87,7 @@ export async function localRenderVisualizer(_options: {
   bgImage?: SelectedMedia | null;
   params: StudioParams;
   style?: VisualizerStyle;
+  quality?: ExportQuality;
   onProgress?: (p: ProcessingProgress) => void;
   onCancelReady?: (cancelFn: () => void) => void;
 }): Promise<RenderResponse> {

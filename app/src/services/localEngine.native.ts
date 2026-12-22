@@ -15,6 +15,7 @@ import {
   normalizeParams,
 } from '../dsp/filterChain';
 import {
+  ExportQuality,
   OutputFormat,
   PreviewResponse,
   ProbeInfo,
@@ -499,6 +500,7 @@ export async function localRender(options: {
   beat?: SelectedMedia | null;
   params: StudioParams;
   outputFormat: OutputFormat;
+  quality?: ExportQuality;
   onProgress?: (p: ProcessingProgress) => void;
   onCancelReady?: (cancelFn: () => void) => void;
 }): Promise<RenderResponse> {
@@ -507,6 +509,16 @@ export async function localRender(options: {
   if (!probe.hasAudio) {
     throw new Error('Tệp này không có kênh âm thanh để xuất.');
   }
+
+  const quality: ExportQuality = options.quality || 'standard';
+  const aacBitrate =
+    quality === 'compact' ? '128k' : quality === 'standard' ? '192k' : quality === 'high' ? '256k' : '320k';
+  const mp3Bitrate = aacBitrate;
+  const wavCodec = quality === 'high' || quality === 'master' ? 'pcm_s24le' : 'pcm_s16le';
+  const wavRate = quality === 'standard' || quality === 'master' ? '48000' : '44100';
+  const videoBitrate =
+    quality === 'compact' ? '2500k' : quality === 'standard' ? '5M' : quality === 'high' ? '8M' : '12M';
+  const maxDim = Math.max(probe.width || 0, probe.height || 0);
 
   const params = normalizeParams(options.params);
   const canOutputVideo = probe.hasVideo && options.outputFormat === 'mp4';
@@ -524,8 +536,19 @@ export async function localRender(options: {
     trimDuration > 0 ? trimDuration : Math.max(1, (probe.duration || 15) - trimStart);
 
   const mp4CopySafeCodecs = ['h264', 'hevc', 'mpeg4'];
+  const isCopySafe = mp4CopySafeCodecs.includes((probe.videoCodec || '').toLowerCase());
   const canCopyVideo =
-    canOutputVideo && !hasTrim && mp4CopySafeCodecs.includes((probe.videoCodec || '').toLowerCase());
+    canOutputVideo &&
+    !hasTrim &&
+    isCopySafe &&
+    quality !== 'compact' &&
+    (quality === 'master' || maxDim <= 1920);
+  const needsScale =
+    canOutputVideo &&
+    !canCopyVideo &&
+    ((quality === 'compact' && maxDim > 1280) ||
+      ((quality === 'standard' || quality === 'high') && maxDim > 1920));
+  const scaleBound = quality === 'compact' ? 1280 : 1920;
 
   const id = makeId();
   const filename = `vocal_studio_${params.presetId}_${id}.${finalFormat}`;
@@ -617,21 +640,29 @@ export async function localRender(options: {
 
         if (!encoder) {
           args.push('-c:v', 'copy');
-        } else if (encoder === 'h264_mediacodec') {
-          args.push('-c:v', 'h264_mediacodec', '-pix_fmt', 'nv12', '-b:v', '4M');
-        } else if (encoder === 'libopenh264') {
-          args.push('-c:v', 'libopenh264', '-pix_fmt', 'yuv420p', '-b:v', '4M');
         } else {
-          args.push('-c:v', encoder, '-pix_fmt', 'yuv420p', '-q:v', '5');
+          if (needsScale) {
+            args.push(
+              '-vf',
+              `scale=w='if(gt(iw,ih),min(${scaleBound},iw),-2)':h='if(gt(iw,ih),-2,min(${scaleBound},ih))'`
+            );
+          }
+          if (encoder === 'h264_mediacodec') {
+            args.push('-c:v', 'h264_mediacodec', '-pix_fmt', 'nv12', '-b:v', videoBitrate);
+          } else if (encoder === 'libopenh264') {
+            args.push('-c:v', 'libopenh264', '-pix_fmt', 'yuv420p', '-b:v', videoBitrate);
+          } else {
+            args.push('-c:v', encoder, '-pix_fmt', 'yuv420p', '-q:v', quality === 'compact' ? '7' : '4');
+          }
         }
 
         args.push(
           '-c:a',
           'aac',
           '-b:a',
-          '256k',
+          aacBitrate,
           '-ar',
-          '44100',
+          quality === 'master' ? '48000' : '44100',
           '-movflags',
           '+faststart',
           '-shortest',
@@ -679,9 +710,9 @@ export async function localRender(options: {
       if (effectiveBeatUri) args.push('-i', effectiveBeatUri);
       args.push('-filter_complex', filterComplex, '-map', `[${outputLabel}]`, '-vn');
       if (finalFormat === 'wav') {
-        args.push('-c:a', 'pcm_s16le', '-ar', '44100', '-ac', '2', outFile.uri);
+        args.push('-c:a', wavCodec, '-ar', wavRate, '-ac', '2', outFile.uri);
       } else {
-        args.push('-c:a', 'libmp3lame', '-b:a', '320k', '-ar', '44100', '-ac', '2', outFile.uri);
+        args.push('-c:a', 'libmp3lame', '-b:a', mp3Bitrate, '-ar', '44100', '-ac', '2', outFile.uri);
       }
       await runFFmpeg(args, 'xuất âm thanh', {
         expectedDurationSec: expectedDuration,
@@ -725,6 +756,7 @@ export async function localRenderVisualizer(options: {
   bgImage?: SelectedMedia | null;
   params: StudioParams;
   style?: VisualizerStyle;
+  quality?: ExportQuality;
   onProgress?: (p: ProcessingProgress) => void;
   onCancelReady?: (cancelFn: () => void) => void;
 }): Promise<RenderResponse> {
@@ -733,6 +765,16 @@ export async function localRenderVisualizer(options: {
   if (!probe.hasAudio) {
     throw new Error('Tệp này không có kênh âm thanh để tạo Video Sóng Âm.');
   }
+
+  const quality: ExportQuality = options.quality || 'standard';
+  const vizSpec =
+    quality === 'compact'
+      ? { width: 720, height: 1280, fps: 24, vBitrate: '2M', aBitrate: '128k', ar: '44100' }
+      : quality === 'high'
+        ? { width: 1080, height: 1920, fps: 30, vBitrate: '6M', aBitrate: '256k', ar: '44100' }
+        : quality === 'master'
+          ? { width: 1080, height: 1920, fps: 30, vBitrate: '10M', aBitrate: '320k', ar: '48000' }
+          : { width: 720, height: 1280, fps: 25, vBitrate: '3500k', aBitrate: '192k', ar: '44100' };
 
   const params = normalizeParams(options.params);
   const hasTrim =
@@ -804,12 +846,15 @@ export async function localRenderVisualizer(options: {
     const viz = buildVisualizerFilterComplex({
       hasBgImage,
       style: options.style === 'bars' ? 'bars' : 'wave',
+      width: vizSpec.width,
+      height: vizSpec.height,
+      fps: vizSpec.fps,
     });
 
     const buildVizArgs = (encoder: string) => {
       const args = ['-y'];
       if (hasBgImage && options.bgImage?.uri) {
-        args.push('-loop', '1', '-framerate', '25', '-i', options.bgImage.uri);
+        args.push('-loop', '1', '-framerate', String(vizSpec.fps), '-i', options.bgImage.uri);
       }
       args.push(
         '-i',
@@ -822,19 +867,19 @@ export async function localRenderVisualizer(options: {
         viz.audioMap
       );
       if (encoder === 'h264_mediacodec') {
-        args.push('-c:v', 'h264_mediacodec', '-pix_fmt', 'nv12', '-b:v', '3M');
+        args.push('-c:v', 'h264_mediacodec', '-pix_fmt', 'nv12', '-b:v', vizSpec.vBitrate);
       } else if (encoder === 'libopenh264') {
-        args.push('-c:v', 'libopenh264', '-pix_fmt', 'yuv420p', '-b:v', '3M');
+        args.push('-c:v', 'libopenh264', '-pix_fmt', 'yuv420p', '-b:v', vizSpec.vBitrate);
       } else {
-        args.push('-c:v', encoder, '-pix_fmt', 'yuv420p', '-q:v', '5');
+        args.push('-c:v', encoder, '-pix_fmt', 'yuv420p', '-q:v', quality === 'compact' ? '7' : '4');
       }
       args.push(
         '-c:a',
         'aac',
         '-b:a',
-        '256k',
+        vizSpec.aBitrate,
         '-ar',
-        '44100',
+        vizSpec.ar,
         '-movflags',
         '+faststart',
         '-shortest',

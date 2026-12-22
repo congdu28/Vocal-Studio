@@ -10,6 +10,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { COLORS, RADIUS, SQUIRCLE, TOUCH, TYPE } from '../constants/theme';
 import { AiCapabilities, SelectedMedia, StudioParams, StudioPreset } from '../types/studio';
+import { SoftGlassCard } from './GlassSurface';
 import { PresetCard } from './PresetCard';
 import { StudioSlider } from './StudioSlider';
 import { MediaPickerCard } from './MediaPickerCard';
@@ -97,8 +98,8 @@ const TABS: { id: DockTab; label: string }[] = [
 ];
 
 /**
- * Bảng chỉnh Studio 4 tab liền mạch đặt ngay dưới Video & Timeline (CapCut / Logic Pro style).
- * Mọi thao tác chỉnh Slider nghe thấy ngay 0ms trong lúc video vẫn đang phát!
+ * Bảng chỉnh Soft Glass 4 tab gọn gàng đặt ngay dưới Timeline.
+ * Loại bỏ chữ rườm rà, tăng khoảng thở và phản hồi 0ms realtime.
  */
 export function StudioEditorDock({
   presets,
@@ -123,7 +124,7 @@ export function StudioEditorDock({
 
   return (
     <View style={styles.dock}>
-      {/* 4-Tab Apple HIG Segmented Bar */}
+      {/* Floating Liquid Glass Pill Segmented Bar */}
       <View style={styles.segmented}>
         {TABS.map((tab) => {
           const active = activeTab === tab.id;
@@ -144,11 +145,9 @@ export function StudioEditorDock({
 
       {/* TAB 1: PRESET */}
       {activeTab === 'preset' ? (
-        <View style={styles.panel}>
+        <SoftGlassCard style={styles.panel}>
           <View style={styles.presetHeaderRow}>
-            <Text style={styles.panelHint}>
-              Chạm để áp dụng ngay — không ngắt video
-            </Text>
+            <Text style={styles.panelLabel}>Chọn nhanh phong cách</Text>
             {customPresetsCount > 0 ? (
               <Pressable onPress={onOpenSavePreset} hitSlop={8}>
                 <Text style={styles.linkText}>{`Quản lý (${customPresetsCount})`}</Text>
@@ -185,16 +184,16 @@ export function StudioEditorDock({
             style={({ pressed }) => [styles.resetRowBtn, pressed && { opacity: 0.76 }]}
           >
             <Ionicons name="refresh-outline" size={17} color={COLORS.labelSecondary} />
-            <Text style={styles.resetRowText}>Đặt lại thông số theo Preset đang chọn</Text>
+            <Text style={styles.resetRowText}>Đặt lại theo Preset</Text>
           </Pressable>
-        </View>
+        </SoftGlassCard>
       ) : null}
 
       {/* TAB 2: CƠ BẢN */}
       {activeTab === 'basic' ? (
-        <View style={styles.panel}>
+        <SoftGlassCard style={styles.panel}>
           <StudioSlider
-            label="Âm lượng giọng (Volume)"
+            label="Âm lượng giọng"
             value={params.vocalGain}
             min={20}
             max={180}
@@ -206,7 +205,6 @@ export function StudioEditorDock({
           <View style={styles.divider} />
           <StudioSlider
             label="Độ vang (Reverb)"
-            hint="Không gian phòng thu vang mượt"
             value={params.reverb}
             min={0}
             max={100}
@@ -217,8 +215,7 @@ export function StudioEditorDock({
           />
           <View style={styles.divider} />
           <StudioSlider
-            label="Vocal Doubler (Dày giọng)"
-            hint="Tách nhẹ L/R giúp giọng dày & rộng hơn"
+            label="Dày giọng (Doubler)"
             value={params.doubler}
             min={0}
             max={100}
@@ -230,7 +227,6 @@ export function StudioEditorDock({
           <View style={styles.divider} />
           <StudioSlider
             label="Pitch / Tone"
-            hint="Thả tay để áp dụng đổi tone cho toàn bài"
             value={params.pitchSemitones}
             min={-6}
             max={6}
@@ -242,12 +238,12 @@ export function StudioEditorDock({
               onPitchCommit(params.pitchSemitones);
             }}
           />
-        </View>
+        </SoftGlassCard>
       ) : null}
 
-      {/* TAB 3: ÂM SẮC & LỌC */}
+      {/* TAB 3: ÂM SẮC */}
       {activeTab === 'tone' ? (
-        <View style={styles.panel}>
+        <SoftGlassCard style={styles.panel}>
           <StudioSlider
             label="Độ ấm (160 Hz)"
             value={params.warmth}
@@ -260,7 +256,7 @@ export function StudioEditorDock({
           />
           <View style={styles.divider} />
           <StudioSlider
-            label="Độ sáng / Air (3.6 kHz)"
+            label="Độ sáng / Air"
             value={params.brightness}
             min={-100}
             max={100}
@@ -271,8 +267,7 @@ export function StudioEditorDock({
           />
           <View style={styles.divider} />
           <StudioSlider
-            label="Khử ồn nền (Denoise)"
-            hint="Lọc ù trầm realtime; xuất file sẽ khử sâu bằng FFT"
+            label="Khử ồn nền"
             value={params.denoise}
             min={0}
             max={100}
@@ -283,7 +278,7 @@ export function StudioEditorDock({
           />
           <View style={styles.divider} />
           <StudioSlider
-            label="Khử vang phòng (De-reverb)"
+            label="Khử vang phòng"
             value={params.dereverb}
             min={0}
             max={100}
@@ -293,7 +288,6 @@ export function StudioEditorDock({
             onChangeComplete={onCommitHistory}
           />
 
-          <Text style={styles.subLabel}>CÔNG TẮC NHANH</Text>
           <View style={styles.toggleGrid}>
             <TogglePill
               label="Giảm xì s/x"
@@ -308,7 +302,7 @@ export function StudioEditorDock({
               onPress={() => onUpdateParam('declip', !params.declip, true)}
             />
             <TogglePill
-              label="Chuẩn -14 LUFS"
+              label="-14 LUFS"
               icon="volume-high-outline"
               active={params.loudnorm}
               onPress={() => onUpdateParam('loudnorm', !params.loudnorm, true)}
@@ -317,8 +311,8 @@ export function StudioEditorDock({
               <TogglePill
                 label={
                   aiCapabilities?.vocalSeparation === 'demucs'
-                    ? 'Tách AI Demucs'
-                    : 'Tách giọng loa'
+                    ? 'AI Demucs'
+                    : 'Tách giọng'
                 }
                 icon="git-branch-outline"
                 active={params.isolateVocal}
@@ -326,16 +320,15 @@ export function StudioEditorDock({
               />
             ) : null}
           </View>
-        </View>
+        </SoftGlassCard>
       ) : null}
 
-      {/* TAB 4: HIỆU ỨNG & BEAT */}
+      {/* TAB 4: HIỆU ỨNG */}
       {activeTab === 'fx' ? (
-        <View style={{ gap: 12 }}>
-          <View style={styles.panel}>
+        <View style={{ gap: 14 }}>
+          <SoftGlassCard style={styles.panel}>
             <StudioSlider
               label="Echo / Delay"
-              hint="Độ vọng nhịp 260 ms"
               value={params.echo}
               min={0}
               max={100}
@@ -347,7 +340,6 @@ export function StudioEditorDock({
             <View style={styles.divider} />
             <StudioSlider
               label="Compressor (Đều giọng)"
-              hint="Giữ câu nhỏ rõ, câu cao không vỡ"
               value={params.compression}
               min={0}
               max={100}
@@ -356,11 +348,11 @@ export function StudioEditorDock({
               onChange={(v) => onUpdateParam('compression', v)}
               onChangeComplete={onCommitHistory}
             />
-          </View>
+          </SoftGlassCard>
 
           <MediaPickerCard
-            title="Beat Karaoke (tùy chọn)"
-            subtitle="Thêm beat để hòa giọng realtime trực tiếp với video"
+            title="Beat Karaoke"
+            subtitle="Hòa giọng realtime trực tiếp với video"
             media={beat}
             acceptMode="audio-only"
             onSelect={onSelectBeat}
@@ -368,7 +360,7 @@ export function StudioEditorDock({
           />
 
           {beat ? (
-            <View style={styles.panel}>
+            <SoftGlassCard style={styles.panel}>
               <StudioSlider
                 label="Âm lượng Beat"
                 value={params.beatGain}
@@ -381,7 +373,7 @@ export function StudioEditorDock({
               />
               <View style={styles.divider} />
               <StudioSlider
-                label="Căn trễ giọng (Sync)"
+                label="Căn trễ (Sync)"
                 value={params.syncMs}
                 min={-1500}
                 max={1500}
@@ -390,14 +382,11 @@ export function StudioEditorDock({
                 onChange={(v) => onUpdateParam('syncMs', v)}
                 onChangeComplete={onCommitHistory}
               />
-            </View>
+            </SoftGlassCard>
           ) : null}
 
-          <View style={styles.panel}>
-            <Text style={styles.trimHeading}>Cắt đoạn đầu / cuối (giây)</Text>
-            <Text style={styles.trimHint}>
-              Hoặc bấm biểu tượng cây kéo trên thanh sóng âm để kéo trực tiếp
-            </Text>
+          <SoftGlassCard style={styles.panel}>
+            <Text style={styles.trimHeading}>Cắt đoạn (giây)</Text>
             <View style={styles.trimRow}>
               <View style={styles.trimCol}>
                 <Text style={styles.trimLabel}>Bắt đầu</Text>
@@ -422,7 +411,7 @@ export function StudioEditorDock({
                 />
               </View>
             </View>
-          </View>
+          </SoftGlassCard>
         </View>
       ) : null}
     </View>
@@ -431,29 +420,30 @@ export function StudioEditorDock({
 
 const styles = StyleSheet.create({
   dock: {
-    marginTop: 14,
+    marginTop: 16,
   },
   segmented: {
     flexDirection: 'row',
-    backgroundColor: COLORS.stage,
-    borderRadius: RADIUS.control,
-    borderWidth: StyleSheet.hairlineWidth,
+    backgroundColor: COLORS.glassPill,
+    borderRadius: RADIUS.pill,
+    borderWidth: 1,
     borderColor: COLORS.hairline,
-    padding: 3,
+    borderTopColor: 'rgba(255, 255, 255, 0.16)',
+    padding: 4,
     gap: 4,
-    marginBottom: 12,
-    ...SQUIRCLE,
+    marginBottom: 14,
   },
   segBtn: {
     flex: 1,
-    minHeight: TOUCH.minSize - 4,
-    borderRadius: 6,
+    minHeight: 38,
+    borderRadius: RADIUS.pill,
     alignItems: 'center',
     justifyContent: 'center',
-    ...SQUIRCLE,
   },
   segBtnActive: {
-    backgroundColor: COLORS.surfaceElevated,
+    backgroundColor: COLORS.glassPillActive,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255, 255, 255, 0.22)',
   },
   segText: {
     ...TYPE.footnote,
@@ -461,16 +451,11 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   segTextActive: {
-    color: COLORS.accent,
+    color: COLORS.label,
     fontWeight: '700',
   },
   panel: {
-    backgroundColor: COLORS.surface,
-    borderRadius: RADIUS.card,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: COLORS.hairline,
-    padding: 14,
-    ...SQUIRCLE,
+    padding: 16,
   },
   divider: {
     height: StyleSheet.hairlineWidth,
@@ -481,12 +466,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 10,
+    marginBottom: 12,
   },
-  panelHint: {
-    ...TYPE.caption,
+  panelLabel: {
+    ...TYPE.footnote,
     color: COLORS.labelSecondary,
-    flex: 1,
+    fontWeight: '600',
   },
   linkText: {
     ...TYPE.caption,
@@ -494,7 +479,7 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   presetStrip: {
-    paddingBottom: 12,
+    paddingBottom: 14,
   },
   addPresetChip: {
     minHeight: TOUCH.minSize,
@@ -502,12 +487,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 5,
-    paddingHorizontal: 14,
-    borderRadius: RADIUS.control,
+    paddingHorizontal: 16,
+    borderRadius: RADIUS.pill,
     backgroundColor: COLORS.accentSoft,
     borderWidth: 1,
     borderColor: COLORS.accentBorder,
-    ...SQUIRCLE,
   },
   addPresetText: {
     ...TYPE.subheadline,
@@ -520,29 +504,21 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 7,
-    borderRadius: RADIUS.control,
-    backgroundColor: COLORS.stage,
+    borderRadius: RADIUS.pill,
+    backgroundColor: COLORS.glassPill,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: COLORS.hairline,
-    ...SQUIRCLE,
   },
   resetRowText: {
     ...TYPE.footnote,
     color: COLORS.labelSecondary,
     fontWeight: '600',
   },
-  subLabel: {
-    ...TYPE.caption,
-    color: COLORS.labelTertiary,
-    fontWeight: '600',
-    letterSpacing: 0.6,
-    marginTop: 14,
-    marginBottom: 8,
-  },
   toggleGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: TOUCH.gap,
+    gap: 10,
+    marginTop: 12,
   },
   togglePill: {
     flexGrow: 1,
@@ -553,11 +529,10 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 8,
     paddingHorizontal: 12,
-    borderRadius: RADIUS.control,
-    backgroundColor: COLORS.stage,
+    borderRadius: RADIUS.pill,
+    backgroundColor: COLORS.glassPill,
     borderWidth: 1,
     borderColor: COLORS.hairline,
-    ...SQUIRCLE,
   },
   togglePillActive: {
     backgroundColor: COLORS.accentSoft,
@@ -575,11 +550,6 @@ const styles = StyleSheet.create({
     ...TYPE.subheadline,
     color: COLORS.label,
     fontWeight: '600',
-    marginBottom: 3,
-  },
-  trimHint: {
-    ...TYPE.caption,
-    color: COLORS.labelSecondary,
     marginBottom: 10,
   },
   trimRow: {
@@ -598,11 +568,11 @@ const styles = StyleSheet.create({
     ...TYPE.callout,
     ...TYPE.mono,
     minHeight: TOUCH.minSize,
-    backgroundColor: COLORS.stage,
+    backgroundColor: 'rgba(255, 255, 255, 0.06)',
     borderRadius: RADIUS.control,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: COLORS.hairlineStrong,
-    paddingHorizontal: 12,
+    paddingHorizontal: 14,
     color: COLORS.label,
     ...SQUIRCLE,
   },

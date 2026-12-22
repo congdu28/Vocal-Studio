@@ -465,17 +465,25 @@ function buildVocalFilterGraph(rawParams, options = {}) {
 /**
  * Xây dựng filter_complex tạo Video Sóng Âm dọc 9:16 (720x1280, 25fps) bằng filter built-in LGPLv3.
  */
-function buildVisualizerFilterComplex({ hasBgImage = false, style = 'wave' } = {}) {
+function buildVisualizerFilterComplex({
+  hasBgImage = false,
+  style = 'wave',
+  width = 720,
+  height = 1280,
+  fps = 25,
+} = {}) {
+  const waveW = Math.floor((width * 0.91) / 2) * 2;
+  const waveH = Math.floor((height * 0.22) / 2) * 2;
   const audioIdx = hasBgImage ? '1:a' : '0:a';
   const waveFilter =
     style === 'bars'
-      ? `[${audioIdx}]showfreqs=s=660x260:mode=bar:ascale=sqrt:fscale=log:colors=0x0A84FF|0x5AC8FA:win_size=2048[wave]`
-      : `[${audioIdx}]showwaves=s=660x280:mode=cline:rate=25:colors=0x0A84FF|0x5AC8FA:scale=sqrt[wave]`;
+      ? `[${audioIdx}]showfreqs=s=${waveW}x${waveH}:mode=bar:ascale=sqrt:fscale=log:colors=0x0A84FF|0x5AC8FA:win_size=2048[wave]`
+      : `[${audioIdx}]showwaves=s=${waveW}x${waveH}:mode=cline:rate=${fps}:colors=0x0A84FF|0x5AC8FA:scale=sqrt[wave]`;
 
   if (hasBgImage) {
     return {
       filterComplex: [
-        '[0:v]scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,setsar=1,colorchannelmixer=rr=0.55:gg=0.55:bb=0.58[bg]',
+        `[0:v]scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},setsar=1,colorchannelmixer=rr=0.55:gg=0.55:bb=0.58[bg]`,
         waveFilter,
         '[bg][wave]overlay=(W-w)/2:(H-h)/2:shortest=1[vout]',
       ].join(';'),
@@ -486,7 +494,7 @@ function buildVisualizerFilterComplex({ hasBgImage = false, style = 'wave' } = {
 
   return {
     filterComplex: [
-      'color=c=0x0B0E18:s=720x1280:r=25[bg]',
+      `color=c=0x0B0E18:s=${width}x${height}:r=${fps}[bg]`,
       waveFilter,
       '[bg][wave]overlay=(W-w)/2:(H-h)/2:shortest=1[vout]',
     ].join(';'),

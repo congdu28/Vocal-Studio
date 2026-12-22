@@ -2,7 +2,7 @@
   "expo": {
     "name": "Vocal Studio",
     "slug": "vocal-studio",
-    "version": "2.2.0",
+    "version": "2.3.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -13,7 +13,7 @@
     },
     "android": {
       "package": "com.congdu28.vocalstudio",
-      "versionCode": 8,
+      "versionCode": 9,
       "permissions": [
         "android.permission.REQUEST_INSTALL_PACKAGES",
         "android.permission.RECORD_AUDIO"

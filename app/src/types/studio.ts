@@ -2,6 +2,7 @@ export type StudioTab = 'studio' | 'record' | 'separate' | 'settings';
 export type StudioMode = 'single' | 'mix';
 export type EngineMode = 'local' | 'server';
 export type OutputFormat = 'mp4' | 'mp3' | 'wav' | 'visualizer';
+export type ExportQuality = 'compact' | 'standard' | 'high' | 'master';
 export type VisualizerStyle = 'wave' | 'bars';
 
 export interface ProcessingProgress {

@@ -60,11 +60,12 @@ export function ProcessingProgressCard({
 
 const styles = StyleSheet.create({
   card: {
-    backgroundColor: COLORS.surface,
+    backgroundColor: COLORS.glassCard,
     borderRadius: RADIUS.card,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderWidth: 1,
     borderColor: COLORS.hairlineStrong,
-    padding: 12,
+    borderTopColor: COLORS.specularTop,
+    padding: 14,
     marginBottom: 14,
     ...SQUIRCLE,
   },
@@ -104,16 +105,15 @@ const styles = StyleSheet.create({
     color: COLORS.labelSecondary,
   },
   cancelBtn: {
-    minHeight: TOUCH.minSize,
-    minWidth: 74,
+    minHeight: 38,
+    minWidth: 70,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 5,
     paddingHorizontal: 12,
-    borderRadius: RADIUS.control,
+    borderRadius: RADIUS.pill,
     backgroundColor: COLORS.recordRedSoft,
-    ...SQUIRCLE,
   },
   cancelText: {
     ...TYPE.footnote,

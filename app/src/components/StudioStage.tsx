@@ -13,7 +13,7 @@ import { VideoPlayer, VideoView } from 'expo-video';
 import { COLORS, RADIUS, SQUIRCLE, TOUCH, TYPE } from '../constants/theme';
 import { SelectedMedia } from '../types/studio';
 import { RealtimeMonitorMode } from '../audio/realtimeDspSource';
-import { GlassSurface } from './GlassSurface';
+import { GlassSurface, SoftGlassCard } from './GlassSurface';
 
 interface StudioStageProps {
   media: SelectedMedia | null;
@@ -33,12 +33,6 @@ interface StudioStageProps {
   onGoRecord: () => void;
   onClearMedia: () => void;
 }
-
-const AMBIENT_BARS = [
-  0.22, 0.35, 0.5, 0.4, 0.65, 0.8, 0.55, 0.42, 0.72, 0.9, 0.6, 0.38,
-  0.52, 0.78, 0.94, 0.68, 0.46, 0.74, 0.85, 0.58, 0.36, 0.62, 0.7, 0.44,
-  0.3, 0.48, 0.34, 0.2,
-];
 
 function StereoVuMeter({ peakL, peakR }: { peakL: number; peakR: number }) {
   const pctL = Math.max(4, Math.min(100, Math.round(peakL * 100)));
@@ -64,7 +58,7 @@ function StereoVuMeter({ peakL, peakR }: { peakL: number; peakR: number }) {
   );
 }
 
-function InstantAbToggle({
+function InstantAbPill({
   mode,
   onChange,
 }: {
@@ -112,57 +106,46 @@ export function StudioStage({
   onClearMedia,
 }: StudioStageProps) {
   const { width } = useWindowDimensions();
-  const videoHeight = width >= 600 ? 280 : 230;
+  const videoHeight = width >= 600 ? 270 : 224;
 
-  // Empty state: Pro Studio Hero
+  // Zen Empty State — spacious, calm, zero clutter
   if (!media) {
     return (
-      <View style={styles.emptyStage}>
-        <View style={styles.ambientBg} pointerEvents="none">
-          {AMBIENT_BARS.map((h, i) => (
-            <View
-              key={i}
-              style={[styles.ambientBar, { height: `${Math.round(h * 74)}%` }]}
-            />
-          ))}
+      <SoftGlassCard style={styles.emptyCard}>
+        <View style={styles.heroIconWrap}>
+          <Ionicons name="sparkles-outline" size={30} color={COLORS.accent} />
         </View>
+        <Text style={styles.emptyTitle}>Vocal Studio</Text>
+        <Text style={styles.emptySub}>
+          Xem trọn vẹn video & chỉnh giọng chuẩn phòng thu ngay lập tức
+        </Text>
 
-        <View style={styles.emptyContent}>
-          <View style={styles.heroIconWrap}>
-            <Ionicons name="radio-outline" size={28} color={COLORS.accent} />
-          </View>
-          <Text style={styles.emptyTitle}>Studio Chỉnh Giọng Realtime</Text>
-          <Text style={styles.emptySub}>
-            Xem trọn vẹn video & chỉnh hiệu ứng tức thì — không giới hạn 15 giây
-          </Text>
+        <Pressable
+          onPress={onPickMedia}
+          style={({ pressed }) => [styles.emptyPrimaryBtn, pressed && { opacity: 0.86 }]}
+        >
+          <Ionicons name="add-circle-outline" size={20} color="#FFFFFF" />
+          <Text style={styles.emptyPrimaryText}>Chọn Video hoặc Nhạc</Text>
+        </Pressable>
 
-          <View style={styles.emptyActions}>
-            <Pressable
-              onPress={onPickMedia}
-              style={({ pressed }) => [styles.emptyPrimaryBtn, pressed && { opacity: 0.85 }]}
-            >
-              <Ionicons name="folder-open-outline" size={19} color="#FFFFFF" />
-              <Text style={styles.emptyPrimaryText}>Chọn Video / Nhạc</Text>
-            </Pressable>
+        <View style={styles.emptySecondaryRow}>
+          <Pressable
+            onPress={onPickVideo}
+            style={({ pressed }) => [styles.emptySecondaryBtn, pressed && { opacity: 0.78 }]}
+          >
+            <Ionicons name="images-outline" size={18} color={COLORS.label} />
+            <Text style={styles.emptySecondaryText}>Thư viện</Text>
+          </Pressable>
 
-            <Pressable
-              onPress={onPickVideo}
-              style={({ pressed }) => [styles.emptySecondaryBtn, pressed && { opacity: 0.82 }]}
-            >
-              <Ionicons name="images-outline" size={19} color={COLORS.label} />
-              <Text style={styles.emptySecondaryText}>Thư viện</Text>
-            </Pressable>
-
-            <Pressable
-              onPress={onGoRecord}
-              style={({ pressed }) => [styles.emptySecondaryBtn, pressed && { opacity: 0.82 }]}
-            >
-              <Ionicons name="mic-outline" size={19} color={COLORS.recordRed} />
-              <Text style={styles.emptySecondaryText}>Thu Âm</Text>
-            </Pressable>
-          </View>
+          <Pressable
+            onPress={onGoRecord}
+            style={({ pressed }) => [styles.emptySecondaryBtn, pressed && { opacity: 0.78 }]}
+          >
+            <Ionicons name="mic-outline" size={18} color={COLORS.recordRed} />
+            <Text style={styles.emptySecondaryText}>Thu Âm</Text>
+          </Pressable>
         </View>
-      </View>
+      </SoftGlassCard>
     );
   }
 
@@ -176,219 +159,165 @@ export function StudioStage({
   ) : isReady ? (
     <View style={styles.statusPillLive}>
       <View style={styles.liveDot} />
-      <Text style={styles.statusTextLive}>REALTIME</Text>
+      <Text style={styles.statusTextLive}>LIVE</Text>
     </View>
   ) : null;
 
-  // Video Preview Stage (full-length playback with floating Apple HIG glass overlays)
+  // Header strip sits cleanly ABOVE the video / audio monitor (zero clutter blocking faces)
+  const headerStrip = (
+    <View style={styles.headerStrip}>
+      <View style={styles.titleCluster}>
+        <Ionicons
+          name={media.isVideo ? 'videocam-outline' : 'musical-notes-outline'}
+          size={17}
+          color={COLORS.accent}
+        />
+        <Text style={styles.fileName} numberOfLines={1}>
+          {media.name}
+        </Text>
+        {statusBadge}
+      </View>
+
+      <View style={styles.headerActions}>
+        <Pressable
+          onPress={onPickMedia}
+          accessibilityLabel="Đổi file khác"
+          style={({ pressed }) => [styles.glassIconBtn, pressed && { opacity: 0.72 }]}
+        >
+          <Ionicons name="folder-open-outline" size={18} color={COLORS.label} />
+        </Pressable>
+        <Pressable
+          onPress={onClearMedia}
+          accessibilityLabel="Xóa file đang chọn"
+          style={({ pressed }) => [styles.glassIconBtn, pressed && { opacity: 0.72 }]}
+        >
+          <Ionicons name="close" size={19} color={COLORS.labelSecondary} />
+        </Pressable>
+      </View>
+    </View>
+  );
+
   if (media.isVideo) {
     return (
-      <View style={[styles.videoStage, { height: videoHeight }]}>
-        {videoPlayer && !videoError ? (
-          <VideoView
-            player={videoPlayer}
-            style={styles.videoView}
-            nativeControls={false}
-            contentFit="contain"
-            playsInline
-            {...(Platform.OS === 'android' ? { surfaceType: 'textureView' as const } : {})}
-          />
-        ) : (
-          <View style={styles.videoFallback}>
-            <Ionicons name="videocam-off-outline" size={32} color={COLORS.labelSecondary} />
-            <Text style={styles.fallbackTitle}>Định dạng hình ảnh hiếm</Text>
-            <Text style={styles.fallbackSub}>
-              Âm thanh vẫn chỉnh realtime bình thường. Khi xuất MP4 sẽ tự chuyển sang chuẩn H.264 tương thích mọi máy.
-            </Text>
-          </View>
-        )}
+      <View style={styles.stageWrap}>
+        {headerStrip}
 
-        {/* Tap overlay for Play / Pause */}
-        <Pressable
-          onPress={onTogglePlay}
-          accessibilityLabel={isPlaying ? 'Tạm dừng video' : 'Phát video'}
-          style={styles.tapOverlay}
-        >
-          {!isPlaying ? (
-            <View style={styles.centerPlayCircle}>
-              <Ionicons
-                name="play"
-                size={28}
-                color="#FFFFFF"
-                style={{ marginLeft: 3 }}
-              />
+        <View style={[styles.videoFrame, { height: videoHeight }]}>
+          {videoPlayer && !videoError ? (
+            <VideoView
+              player={videoPlayer}
+              style={styles.videoView}
+              nativeControls={false}
+              contentFit="contain"
+              playsInline
+              {...(Platform.OS === 'android' ? { surfaceType: 'textureView' as const } : {})}
+            />
+          ) : (
+            <View style={styles.videoFallback}>
+              <Ionicons name="videocam-off-outline" size={30} color={COLORS.labelSecondary} />
+              <Text style={styles.fallbackTitle}>Định dạng hình ảnh hiếm</Text>
+              <Text style={styles.fallbackSub}>
+                Âm thanh vẫn chỉnh realtime mượt mà. Khi xuất MP4 sẽ tự chuyển sang H.264.
+              </Text>
             </View>
-          ) : null}
-        </Pressable>
+          )}
 
-        {/* Floating Top Glass Bar */}
-        <View style={styles.topOverlayRow} pointerEvents="box-none">
-          <GlassSurface intensity={65} style={styles.topInfoGlass} contentStyle={styles.topInfoContent}>
-            <Ionicons name="videocam-outline" size={14} color={COLORS.accent} />
-            <Text style={styles.overlayFileName} numberOfLines={1}>
-              {media.name}
-            </Text>
-            {statusBadge}
-          </GlassSurface>
+          {/* Clean tap-to-play surface */}
+          <Pressable
+            onPress={onTogglePlay}
+            accessibilityLabel={isPlaying ? 'Tạm dừng video' : 'Phát video'}
+            style={styles.tapOverlay}
+          >
+            {!isPlaying ? (
+              <GlassSurface intensity={60} variant="pill" style={styles.centerPlayGlass}>
+                <Ionicons name="play" size={26} color="#FFFFFF" style={{ marginLeft: 3 }} />
+              </GlassSurface>
+            ) : null}
+          </Pressable>
 
-          <View style={styles.overlayActionRow}>
-            <Pressable
-              onPress={onPickMedia}
-              accessibilityLabel="Đổi file khác"
-              style={({ pressed }) => [styles.overlayIconBtn, pressed && { opacity: 0.72 }]}
-            >
-              <Ionicons name="folder-open-outline" size={18} color="#FFFFFF" />
-            </Pressable>
-            <Pressable
-              onPress={onClearMedia}
-              accessibilityLabel="Xóa file đang chọn"
-              style={({ pressed }) => [styles.overlayIconBtn, pressed && { opacity: 0.72 }]}
-            >
-              <Ionicons name="close" size={20} color="#FFFFFF" />
-            </Pressable>
+          {/* Single floating Liquid Glass A/B pill at bottom-right */}
+          <View style={styles.bottomRightAb} pointerEvents="box-none">
+            <GlassSurface intensity={65} variant="pill" style={styles.abGlass}>
+              <InstantAbPill mode={monitorMode} onChange={onChangeMonitorMode} />
+            </GlassSurface>
           </View>
-        </View>
-
-        {/* Floating Bottom Glass Bar: Stereo VU + 0ms A/B Switch */}
-        <View style={styles.bottomOverlayRow} pointerEvents="box-none">
-          <GlassSurface intensity={60} style={styles.vuGlass} contentStyle={styles.vuGlassContent}>
-            <StereoVuMeter peakL={peakL} peakR={peakR} />
-          </GlassSurface>
-
-          <GlassSurface intensity={70} style={styles.abGlass}>
-            <InstantAbToggle mode={monitorMode} onChange={onChangeMonitorMode} />
-          </GlassSurface>
         </View>
       </View>
     );
   }
 
-  // Audio-only Monitor Card (sleek compact studio deck)
+  // Audio-only minimal monitor strip
   return (
-    <View style={styles.audioStage}>
-      <View style={styles.audioTopRow}>
-        <View style={styles.audioIconCircle}>
-          <Ionicons name="musical-notes-outline" size={22} color={COLORS.accent} />
-        </View>
-        <View style={{ flex: 1 }}>
-          <Text style={styles.audioFileName} numberOfLines={1}>
-            {media.name}
-          </Text>
-          <View style={styles.audioMetaRow}>
-            {statusBadge || (
-              <Text style={styles.audioSub}>Chỉnh hiệu ứng trực tiếp toàn bài</Text>
-            )}
-          </View>
-        </View>
-
-        <View style={styles.audioActions}>
-          <Pressable
-            onPress={onPickMedia}
-            accessibilityLabel="Đổi file khác"
-            style={({ pressed }) => [styles.stageIconBtn, pressed && { opacity: 0.75 }]}
-          >
-            <Ionicons name="folder-open-outline" size={18} color={COLORS.label} />
-          </Pressable>
-          <Pressable
-            onPress={onClearMedia}
-            accessibilityLabel="Xóa file đang chọn"
-            style={({ pressed }) => [styles.stageIconBtn, pressed && { opacity: 0.75 }]}
-          >
-            <Ionicons name="close" size={20} color={COLORS.labelSecondary} />
-          </Pressable>
-        </View>
-      </View>
-
-      <View style={styles.audioBottomRow}>
+    <View style={styles.stageWrap}>
+      {headerStrip}
+      <View style={styles.audioRow}>
         <View style={{ flex: 1 }}>
           <StereoVuMeter peakL={peakL} peakR={peakR} />
         </View>
-        <InstantAbToggle mode={monitorMode} onChange={onChangeMonitorMode} />
+        <InstantAbPill mode={monitorMode} onChange={onChangeMonitorMode} />
       </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  emptyStage: {
-    backgroundColor: COLORS.stage,
-    borderRadius: RADIUS.card,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: COLORS.hairline,
-    minHeight: 236,
-    overflow: 'hidden',
-    position: 'relative',
-    justifyContent: 'center',
-    ...SQUIRCLE,
-  },
-  ambientBg: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-    flexDirection: 'row',
+  emptyCard: {
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 18,
-    opacity: 0.16,
-  },
-  ambientBar: {
-    width: 3,
-    borderRadius: 2,
-    backgroundColor: COLORS.accent,
-  },
-  emptyContent: {
-    alignItems: 'center',
-    paddingHorizontal: 20,
-    paddingVertical: 24,
+    paddingHorizontal: 24,
+    paddingVertical: 38,
+    marginTop: 18,
   },
   heroIconWrap: {
-    width: 54,
-    height: 54,
-    borderRadius: 16,
+    width: 68,
+    height: 68,
+    borderRadius: 34,
     backgroundColor: COLORS.accentSoft,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderWidth: 1,
     borderColor: COLORS.accentBorder,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 14,
-    ...SQUIRCLE,
+    marginBottom: 18,
   },
   emptyTitle: {
     ...TYPE.title2,
+    fontSize: 25,
     color: COLORS.label,
     textAlign: 'center',
-    marginBottom: 6,
+    marginBottom: 8,
   },
   emptySub: {
     ...TYPE.subheadline,
     color: COLORS.labelSecondary,
     textAlign: 'center',
-    marginBottom: 20,
-    maxWidth: 340,
-  },
-  emptyActions: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'center',
-    gap: TOUCH.gap,
+    maxWidth: 300,
+    lineHeight: 22,
+    marginBottom: 26,
   },
   emptyPrimaryBtn: {
-    minHeight: TOUCH.minSize,
+    minHeight: 50,
+    minWidth: 228,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    paddingHorizontal: 18,
-    borderRadius: RADIUS.control,
+    paddingHorizontal: 24,
+    borderRadius: RADIUS.pill,
     backgroundColor: COLORS.accentFill,
-    ...SQUIRCLE,
+    marginBottom: 14,
+    shadowColor: '#0A84FF',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.35,
+    shadowRadius: 14,
+    elevation: 6,
   },
   emptyPrimaryText: {
-    ...TYPE.subheadline,
+    ...TYPE.callout,
     color: '#FFFFFF',
     fontWeight: '600',
+  },
+  emptySecondaryRow: {
+    flexDirection: 'row',
+    gap: TOUCH.gap,
   },
   emptySecondaryBtn: {
     minHeight: TOUCH.minSize,
@@ -396,26 +325,63 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 7,
-    paddingHorizontal: 16,
-    borderRadius: RADIUS.control,
-    backgroundColor: COLORS.surfaceElevated,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: COLORS.hairlineStrong,
-    ...SQUIRCLE,
+    paddingHorizontal: 18,
+    borderRadius: RADIUS.pill,
+    backgroundColor: COLORS.glassPill,
+    borderWidth: 1,
+    borderColor: COLORS.hairline,
+    borderTopColor: 'rgba(255, 255, 255, 0.16)',
   },
   emptySecondaryText: {
     ...TYPE.subheadline,
     color: COLORS.label,
-    fontWeight: '600',
+    fontWeight: '500',
   },
 
-  // Video stage
-  videoStage: {
-    width: '100%',
-    borderRadius: RADIUS.card,
-    backgroundColor: '#000000',
+  // Integrated stage content (sits inside parent SoftGlassCard)
+  stageWrap: {
+    paddingHorizontal: 12,
+    paddingTop: 10,
+    paddingBottom: 8,
+  },
+  headerStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    marginBottom: 10,
+  },
+  titleCluster: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  fileName: {
+    ...TYPE.subheadline,
+    color: COLORS.label,
+    fontWeight: '600',
+    flexShrink: 1,
+  },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  glassIconBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: COLORS.glassPill,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: COLORS.hairlineStrong,
+    borderColor: COLORS.hairline,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  videoFrame: {
+    width: '100%',
+    borderRadius: 16,
+    backgroundColor: '#000000',
     overflow: 'hidden',
     position: 'relative',
     ...SQUIRCLE,
@@ -430,7 +396,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: 24,
     gap: 6,
-    backgroundColor: COLORS.stage,
+    backgroundColor: 'rgba(10, 14, 24, 0.9)',
   },
   fallbackTitle: {
     ...TYPE.subheadline,
@@ -445,169 +411,49 @@ const styles = StyleSheet.create({
   },
   tapOverlay: {
     position: 'absolute',
-    top: 52,
+    top: 0,
     bottom: 52,
     left: 0,
     right: 0,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  centerPlayCircle: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
-    backgroundColor: 'rgba(10, 132, 255, 0.88)',
+  centerPlayGlass: {
+    width: 58,
+    height: 58,
+    borderRadius: 29,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.28)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  topOverlayRow: {
+  bottomRightAb: {
     position: 'absolute',
-    top: 8,
-    left: 8,
-    right: 8,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  topInfoGlass: {
-    flexShrink: 1,
-    borderRadius: RADIUS.control,
-    overflow: 'hidden',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255,255,255,0.14)',
-    ...SQUIRCLE,
-  },
-  topInfoContent: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-    paddingHorizontal: 10,
-    minHeight: 36,
-  },
-  overlayFileName: {
-    ...TYPE.caption,
-    color: '#FFFFFF',
-    fontWeight: '600',
-    flexShrink: 1,
-    maxWidth: 150,
-  },
-  overlayActionRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  overlayIconBtn: {
-    width: TOUCH.minSize,
-    height: TOUCH.minSize,
-    borderRadius: RADIUS.control,
-    backgroundColor: 'rgba(18, 18, 22, 0.68)',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255,255,255,0.16)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    ...SQUIRCLE,
-  },
-  bottomOverlayRow: {
-    position: 'absolute',
-    bottom: 8,
-    left: 8,
-    right: 8,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
-  },
-  vuGlass: {
-    flex: 1,
-    maxWidth: 180,
-    borderRadius: RADIUS.control,
-    overflow: 'hidden',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255,255,255,0.14)',
-    ...SQUIRCLE,
-  },
-  vuGlassContent: {
-    paddingHorizontal: 10,
-    paddingVertical: 8,
+    bottom: 10,
+    right: 10,
   },
   abGlass: {
-    borderRadius: RADIUS.control,
-    overflow: 'hidden',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255,255,255,0.16)',
-    ...SQUIRCLE,
+    borderRadius: RADIUS.pill,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.18)',
   },
 
-  // Audio-only stage
-  audioStage: {
-    backgroundColor: COLORS.stage,
-    borderRadius: RADIUS.card,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: COLORS.hairline,
-    padding: 14,
-    gap: 14,
-    ...SQUIRCLE,
-  },
-  audioTopRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  audioIconCircle: {
-    width: 44,
-    height: 44,
-    borderRadius: 12,
-    backgroundColor: COLORS.accentSoft,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: COLORS.accentBorder,
-    alignItems: 'center',
-    justifyContent: 'center',
-    ...SQUIRCLE,
-  },
-  audioFileName: {
-    ...TYPE.subheadline,
-    color: COLORS.label,
-    fontWeight: '600',
-  },
-  audioMetaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginTop: 4,
-  },
-  audioSub: {
-    ...TYPE.caption,
-    color: COLORS.labelSecondary,
-  },
-  audioActions: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  stageIconBtn: {
-    width: TOUCH.minSize,
-    height: TOUCH.minSize,
-    borderRadius: RADIUS.control,
-    backgroundColor: COLORS.surface,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: COLORS.hairline,
-    alignItems: 'center',
-    justifyContent: 'center',
-    ...SQUIRCLE,
-  },
-  audioBottomRow: {
+  audioRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 14,
+    paddingHorizontal: 4,
+    paddingVertical: 6,
   },
 
-  // Status badges
   statusPillLive: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: 6,
-    backgroundColor: 'rgba(48, 209, 88, 0.16)',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: RADIUS.pill,
+    backgroundColor: COLORS.successSoft,
   },
   liveDot: {
     width: 6,
@@ -625,37 +471,37 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: RADIUS.pill,
     backgroundColor: COLORS.accentSoft,
   },
   statusTextBusy: {
     ...TYPE.micro,
     color: COLORS.accent,
     fontWeight: '600',
+    maxWidth: 110,
   },
 
-  // Stereo VU meter
   vuWrap: {
-    gap: 5,
+    gap: 6,
   },
   vuRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 8,
   },
   vuLabel: {
     ...TYPE.micro,
     ...TYPE.mono,
-    color: COLORS.labelSecondary,
+    color: COLORS.labelTertiary,
     width: 10,
   },
   vuTrack: {
     flex: 1,
-    height: 5,
+    height: 6,
     borderRadius: 3,
-    backgroundColor: 'rgba(255, 255, 255, 0.12)',
+    backgroundColor: 'rgba(255, 255, 255, 0.10)',
     overflow: 'hidden',
   },
   vuFill: {
@@ -663,26 +509,25 @@ const styles = StyleSheet.create({
     borderRadius: 3,
   },
 
-  // Instant A/B toggle
   abTrack: {
     flexDirection: 'row',
     padding: 3,
     gap: 4,
-    backgroundColor: 'rgba(18, 18, 22, 0.55)',
-    borderRadius: RADIUS.control,
-    ...SQUIRCLE,
+    backgroundColor: 'rgba(10, 14, 24, 0.45)',
+    borderRadius: RADIUS.pill,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.hairline,
   },
   abBtn: {
-    minWidth: 58,
-    minHeight: 36,
-    paddingHorizontal: 10,
-    borderRadius: 6,
+    minWidth: 56,
+    minHeight: 34,
+    paddingHorizontal: 12,
+    borderRadius: RADIUS.pill,
     alignItems: 'center',
     justifyContent: 'center',
-    ...SQUIRCLE,
   },
   abBtnBeforeActive: {
-    backgroundColor: COLORS.surfaceElevated,
+    backgroundColor: COLORS.glassPillActive,
   },
   abBtnAfterActive: {
     backgroundColor: COLORS.accentFill,
@@ -690,7 +535,7 @@ const styles = StyleSheet.create({
   abText: {
     ...TYPE.caption,
     color: COLORS.labelSecondary,
-    fontWeight: '700',
+    fontWeight: '600',
   },
   abTextActive: {
     color: '#FFFFFF',

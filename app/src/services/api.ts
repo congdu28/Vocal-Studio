@@ -5,6 +5,7 @@ import * as MediaLibrary from 'expo-media-library';
 import * as Sharing from 'expo-sharing';
 import {
   EngineMode,
+  ExportQuality,
   HealthResponse,
   OutputFormat,
   PreviewResponse,
@@ -329,16 +330,19 @@ export async function requestRender(options: {
   beat?: SelectedMedia | null;
   params: StudioParams;
   outputFormat: OutputFormat;
+  quality?: ExportQuality;
   onProgress?: (p: ProcessingProgress) => void;
   onCancelReady?: (cancelFn: () => void) => void;
 }): Promise<RenderResponse> {
   const mode = options.engineMode ?? getDefaultEngineMode();
+  const quality: ExportQuality = options.quality || 'standard';
   if (mode === 'local' && isLocalEngineSupported) {
     return await localRender({
       media: options.media,
       beat: options.beat,
       params: options.params,
       outputFormat: options.outputFormat,
+      quality,
       onProgress: options.onProgress,
       onCancelReady: options.onCancelReady,
     });
@@ -349,6 +353,7 @@ export async function requestRender(options: {
   if (options.beat) await appendMediaToFormData(formData, 'beat', options.beat);
   formData.append('params', JSON.stringify(options.params));
   formData.append('outputFormat', options.outputFormat);
+  formData.append('quality', quality);
 
   const data = await postMultipartJson<RenderResponse>(`${clean}/api/render`, formData, {
     onProgress: options.onProgress,
@@ -368,10 +373,12 @@ export async function requestVisualizer(options: {
   bgImage?: SelectedMedia | null;
   params: StudioParams;
   style?: VisualizerStyle;
+  quality?: ExportQuality;
   onProgress?: (p: ProcessingProgress) => void;
   onCancelReady?: (cancelFn: () => void) => void;
 }): Promise<RenderResponse> {
   const mode = options.engineMode ?? getDefaultEngineMode();
+  const quality: ExportQuality = options.quality || 'standard';
   if (mode === 'local' && isLocalEngineSupported) {
     return await localRenderVisualizer({
       media: options.media,
@@ -379,6 +386,7 @@ export async function requestVisualizer(options: {
       bgImage: options.bgImage,
       params: options.params,
       style: options.style,
+      quality,
       onProgress: options.onProgress,
       onCancelReady: options.onCancelReady,
     });
@@ -390,6 +398,7 @@ export async function requestVisualizer(options: {
   if (options.bgImage) await appendMediaToFormData(formData, 'bgImage', options.bgImage);
   formData.append('params', JSON.stringify(options.params));
   formData.append('style', options.style || 'wave');
+  formData.append('quality', quality);
 
   const data = await postMultipartJson<RenderResponse>(`${clean}/api/visualizer`, formData, {
     onProgress: options.onProgress,
