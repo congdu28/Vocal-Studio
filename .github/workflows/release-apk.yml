@@ -127,13 +127,9 @@ jobs:
             3. Chạy `npm start` trên máy tính (cùng Wi-Fi), nhập địa chỉ IP hiển thị trên terminal vào app để bắt đầu xử lý âm thanh/video bằng FFmpeg.
 
             ### Tính năng nổi bật
-            - **Nhận mọi định dạng nhạc & video** (`type: '*/*'` trên Android SAF + tự động transcode các codec không chuẩn MP4 như VP8/VP9/MPEG2/WMV/FLV sang H.264 MP4)
-            - **Sửa lỗi logic hiệu ứng DSP:**
-              - Thanh **Âm lượng (Volume)** hoạt động thực tế cả ở chế độ 1 file khi bật `-14 LUFS`
-              - Pre-delay trên **Reverb** & **Echo** chống méo pha / comb-filtering và giữ nguyên thời lượng video
-              - **Khử vang sâu (De-reverb)** mượt hơn, không cắt cụt giọng nhỏ
-              - **Preview & Export** dùng chung đúng 1 chuỗi DSP
-            - **Tinh chỉnh chuyên sâu gọn nhẹ hơn:** gộp thành 1 nút duy nhất kèm tóm tắt thông số, Bottom Sheet 2 tab gọn gàng với nút **Đặt lại / Nghe thử ngay / Xong** và nút **1-tap Nghe thử Studio** tự phát ngay sau khi xử lý
+            - **Sửa triệt để lỗi tải video/audio trên Android (`Unsupported FormDataPart implementation`)**: chuyển upload multipart trên Android/iOS sang native `XMLHttpRequest` để stream trực tiếp từ `file://` / `content://` (không tốn RAM JS, tải mượt video dung lượng lớn)
+            - **Nhận mọi định dạng nhạc & video** (`type: '*/*'` trên Android SAF + tự động transcode các codec không chuẩn MP4 sang H.264 MP4)
+            - **Sửa lỗi logic hiệu ứng DSP:** thanh Volume hoạt động thật ở chế độ 1 file khi bật `-14 LUFS`, pre-delay cho Reverb/Echo, De-reverb mượt hơn
             - **Giao diện Apple HIG** (Dark Mode kính mờ, Hero Waveform, Pitch/Tone `rubberband`, Undo/Redo, Thu âm, Tách AI, tự cập nhật APK)
           files: ${{ steps.apk.outputs.apk_name }}
           draft: false

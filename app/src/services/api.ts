@@ -64,25 +64,87 @@ async function appendMediaToFormData(
     return;
   }
 
+  let localUri = media.uri;
+  // Nếu file đang là URL remote (ví dụ từ tab Tách Giọng AI -> Đưa vào Studio),
+  // tải về cache để native XMLHttpRequest/RCTNetworking stream trực tiếp từ file://
+  if (/^https?:\/\//i.test(localUri)) {
+    const safeName = (media.name || `media_${Date.now()}.mp3`).replace(/[^a-zA-Z0-9._-]/g, '_');
+    const destFile = new ExpoFile(Paths.cache, `upload_${safeName}`);
+    const downloaded = await ExpoFile.downloadFileAsync(localUri, destFile, {
+      idempotent: true,
+    });
+    localUri = downloaded.uri;
+  }
+
   formData.append(fieldName, {
-    uri: media.uri,
+    uri: localUri,
     name: media.name,
     type: media.mimeType || (media.isVideo ? 'video/mp4' : 'audio/mpeg'),
   } as any);
 }
 
-async function parseJsonOrThrow(res: Response) {
-  const text = await res.text();
+function parseJsonResponseText(text: string, status: number) {
   let json: any = null;
   try {
     json = text ? JSON.parse(text) : {};
   } catch {
-    json = { error: text || `HTTP ${res.status}` };
+    json = { error: text || `HTTP ${status}` };
   }
-  if (!res.ok) {
-    throw new Error(json?.error || `Máy chủ trả về lỗi HTTP ${res.status}`);
+  if (status < 200 || status >= 300) {
+    throw new Error(json?.error || `Máy chủ trả về lỗi HTTP ${status}`);
   }
   return json;
+}
+
+async function parseJsonOrThrow(res: Response) {
+  const text = await res.text();
+  return parseJsonResponseText(text, res.status);
+}
+
+/**
+ * Gửi multipart/form-data chứa file video/audio.
+ * - Web: dùng fetch chuẩn trình duyệt.
+ * - Native (Android / iOS): dùng XMLHttpRequest để React Native RCTNetworking/OkHttp
+ *   stream trực tiếp từ URI file:// hoặc content:// (tránh lỗi "Unsupported FormDataPart implementation"
+ *   của expo/fetch trong Expo SDK 58 và tránh load video lớn vào RAM JS).
+ */
+async function postMultipartJson<T = any>(url: string, formData: FormData): Promise<T> {
+  if (Platform.OS === 'web') {
+    const res = await fetch(url, {
+      method: 'POST',
+      body: formData,
+    });
+    return await parseJsonOrThrow(res);
+  }
+
+  return await new Promise<T>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', url);
+    xhr.timeout = 10 * 60 * 1000; // 10 phút cho video dài
+
+    xhr.onload = () => {
+      try {
+        const data = parseJsonResponseText(xhr.responseText || '', xhr.status);
+        resolve(data as T);
+      } catch (err) {
+        reject(err);
+      }
+    };
+
+    xhr.onerror = () => {
+      reject(
+        new Error(
+          'Không kết nối được máy chủ FFmpeg. Hãy kiểm tra lại địa chỉ IP trong Cài đặt và đảm bảo máy tính đang chạy "npm start".'
+        )
+      );
+    };
+
+    xhr.ontimeout = () => {
+      reject(new Error('Hết thời gian chờ khi tải file lên máy chủ. Vui lòng thử lại.'));
+    };
+
+    xhr.send(formData);
+  });
 }
 
 export async function checkHealth(baseUrl: string): Promise<HealthResponse> {
@@ -107,11 +169,7 @@ export async function requestProbe(options: {
   const formData = new FormData();
   await appendMediaToFormData(formData, 'media', options.media);
 
-  const res = await fetch(`${clean}/api/probe`, {
-    method: 'POST',
-    body: formData,
-  });
-  return await parseJsonOrThrow(res);
+  return await postMultipartJson<ProbeResponse>(`${clean}/api/probe`, formData);
 }
 
 export async function requestSeparate(options: {
@@ -124,11 +182,7 @@ export async function requestSeparate(options: {
   await appendMediaToFormData(formData, 'media', options.media);
   formData.append('outputFormat', options.outputFormat || 'mp3');
 
-  const res = await fetch(`${clean}/api/separate`, {
-    method: 'POST',
-    body: formData,
-  });
-  const data: SeparateResponse = await parseJsonOrThrow(res);
+  const data = await postMultipartJson<SeparateResponse>(`${clean}/api/separate`, formData);
   return {
     ...data,
     vocalUrl: `${clean}${data.vocalUrl}`,
@@ -154,11 +208,7 @@ export async function requestPreview(options: {
   formData.append('previewStart', String(options.previewStart));
   formData.append('previewDuration', String(options.previewDuration || 15));
 
-  const res = await fetch(`${clean}/api/preview`, {
-    method: 'POST',
-    body: formData,
-  });
-  const data: PreviewResponse = await parseJsonOrThrow(res);
+  const data = await postMultipartJson<PreviewResponse>(`${clean}/api/preview`, formData);
   return {
     ...data,
     beforeUrl: `${clean}${data.beforeUrl}`,
@@ -182,11 +232,7 @@ export async function requestRender(options: {
   formData.append('params', JSON.stringify(options.params));
   formData.append('outputFormat', options.outputFormat);
 
-  const res = await fetch(`${clean}/api/render`, {
-    method: 'POST',
-    body: formData,
-  });
-  const data: RenderResponse = await parseJsonOrThrow(res);
+  const data = await postMultipartJson<RenderResponse>(`${clean}/api/render`, formData);
   return {
     ...data,
     downloadUrl: `${clean}${data.downloadUrl}`,
