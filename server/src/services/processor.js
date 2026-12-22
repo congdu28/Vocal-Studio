@@ -6,10 +6,14 @@ const ffmpegPath = require('ffmpeg-static');
 const ffprobeStatic = require('ffprobe-static');
 const {
   buildVocalFilterGraph,
+  buildVideoFilterGraph,
   buildDspSeparationFilters,
   buildVisualizerFilterComplex,
+  hasActiveVideoEdits,
+  resolveVideoOutputDimensions,
   normalizeParams,
 } = require('../dsp/filterChain');
+const { generateAssSubtitle } = require('../dsp/assGenerator');
 const {
   getAiCapabilities,
   runDemucsSeparation,
@@ -51,6 +55,55 @@ function runCommand(binary, args, label = 'ffmpeg') {
   });
 }
 
+function parseFps(rateStr) {
+  if (!rateStr || typeof rateStr !== 'string') return 30;
+  const parts = rateStr.split('/');
+  if (parts.length === 2) {
+    const num = Number(parts[0]);
+    const den = Number(parts[1]);
+    if (Number.isFinite(num) && Number.isFinite(den) && den > 0) {
+      const fps = num / den;
+      if (fps >= 5 && fps <= 120) return Math.max(24, Math.min(60, Math.round(fps)));
+    }
+  } else {
+    const fps = Number(rateStr);
+    if (Number.isFinite(fps) && fps >= 5 && fps <= 120) {
+      return Math.max(24, Math.min(60, Math.round(fps)));
+    }
+  }
+  return 30;
+}
+
+function getDisplayDimensions(videoStream) {
+  const width = Number(videoStream?.width || 0);
+  const height = Number(videoStream?.height || 0);
+  if (!width || !height) return { width, height };
+  const sideData = Array.isArray(videoStream?.side_data_list) ? videoStream.side_data_list : [];
+  const matrix = sideData.find((entry) => typeof entry?.rotation === 'number');
+  const degrees = matrix !== undefined ? -matrix.rotation : Number(videoStream?.tags?.rotate ?? 0);
+  const norm = Number.isFinite(degrees)
+    ? (((Math.round(degrees / 90) * 90) % 360) + 360) % 360
+    : 0;
+  return norm % 180 === 0 ? { width, height } : { width: height, height: width };
+}
+
+function resolveEffectiveVideoSize(targetDims, needsScale, scaleBound, sourceW, sourceH) {
+  const even = (n) => Math.max(2, Math.floor(n / 2) * 2);
+  if (targetDims && targetDims.width > 0 && targetDims.height > 0) {
+    return { width: even(targetDims.width), height: even(targetDims.height) };
+  }
+  const w = Math.max(2, sourceW || 1280);
+  const h = Math.max(2, sourceH || 720);
+  if (needsScale && scaleBound > 0) {
+    const maxDim = Math.max(w, h);
+    if (maxDim > scaleBound) {
+      const s = scaleBound / maxDim;
+      return { width: even(w * s), height: even(h * s) };
+    }
+  }
+  return { width: even(w), height: even(h) };
+}
+
 async function probeMedia(filePath) {
   const args = [
     '-v', 'error',
@@ -65,13 +118,15 @@ async function probeMedia(filePath) {
   const videoStream = streams.find((s) => s.codec_type === 'video' && s.disposition?.attached_pic !== 1);
   const audioStream = streams.find((s) => s.codec_type === 'audio');
   const duration = Number(data.format?.duration || audioStream?.duration || videoStream?.duration || 0);
+  const dims = videoStream ? getDisplayDimensions(videoStream) : { width: 0, height: 0 };
 
   return {
     duration: Number.isFinite(duration) ? Number(duration.toFixed(2)) : 0,
     hasVideo: Boolean(videoStream),
     hasAudio: Boolean(audioStream),
-    width: videoStream?.width || 0,
-    height: videoStream?.height || 0,
+    width: dims.width,
+    height: dims.height,
+    fps: videoStream ? parseFps(videoStream.avg_frame_rate || videoStream.r_frame_rate) : 30,
     audioCodec: audioStream?.codec_name || null,
     videoCodec: videoStream?.codec_name || null,
   };
@@ -430,12 +485,14 @@ async function renderFull({
       : 'mp3';
 
   const hasTrim = params.trimStart > 0 || (params.trimEnd > 0 && params.trimEnd < (probe.duration || Infinity));
-  // Chỉ stream-copy khi codec gốc tương thích chuẩn MP4 (h264/hevc/mpeg4) và phù hợp chất lượng yêu cầu
+  const videoHasEdits = hasActiveVideoEdits(params.video);
+  // Chỉ stream-copy khi codec gốc tương thích chuẩn MP4, không trim, không chỉnh video, và phù hợp chất lượng
   const mp4CopySafeCodecs = ['h264', 'hevc', 'mpeg4'];
   const isCopySafe = mp4CopySafeCodecs.includes((probe.videoCodec || '').toLowerCase());
   const canCopyVideo =
     canOutputVideo &&
     !hasTrim &&
+    !videoHasEdits &&
     isCopySafe &&
     quality !== 'compact' &&
     (quality === 'master' || maxDim <= 1920);
@@ -445,6 +502,13 @@ async function renderFull({
     ((quality === 'compact' && maxDim > 1280) ||
       ((quality === 'standard' || quality === 'high') && maxDim > 1920));
   const scaleBound = quality === 'compact' ? 1280 : 1920;
+  const targetDims = resolveVideoOutputDimensions(
+    params.video.aspectRatio,
+    quality,
+    probe.width,
+    probe.height,
+    false
+  );
   const trimStart = params.trimStart;
   const trimDuration = params.trimEnd > params.trimStart
     ? params.trimEnd - params.trimStart
@@ -461,6 +525,41 @@ async function renderFull({
 
     if (canOutputVideo) {
       const separateAudioInput = prepared.effectiveVocalAudioPath !== inputPath;
+      let assFilePath = null;
+      if (!canCopyVideo && params.video.textLayers.length > 0) {
+        const effSize = resolveEffectiveVideoSize(
+          targetDims,
+          needsScale,
+          scaleBound,
+          probe.width,
+          probe.height
+        );
+        const assContent = generateAssSubtitle(params.video.textLayers, {
+          width: effSize.width,
+          height: effSize.height,
+          durationSec: probe.duration || 0,
+          trimStart: hasTrim ? trimStart : 0,
+          trimEnd: params.trimEnd,
+          speed: params.video.speed,
+        });
+        if (assContent) {
+          assFilePath = path.join(TMP_DIR, `text_${id}.ass`);
+          fs.writeFileSync(assFilePath, assContent, 'utf8');
+          prepared.cleanupPaths.push(assFilePath);
+        }
+      }
+
+      const videoGraph = canCopyVideo
+        ? { filterGraph: null, outputLabel: '0:v:0', hasEdits: false }
+        : buildVideoFilterGraph(params.video, {
+            inputLabel: '0:v:0',
+            outputLabel: 'vid_out',
+            targetWidth: targetDims ? targetDims.width : null,
+            targetHeight: targetDims ? targetDims.height : null,
+            maxScaleBound: !targetDims && needsScale ? scaleBound : null,
+            sourceFps: probe.fps || 30,
+            assFilePath,
+          });
 
       if (!separateAudioInput) {
         if (hasTrim) {
@@ -480,13 +579,18 @@ async function renderFull({
           trimDuration: hasTrim && trimDuration > 0 ? trimDuration : 0,
         });
 
+        const combinedGraph = videoGraph.filterGraph
+          ? `${videoFilterResult.filterComplex};${videoGraph.filterGraph}`
+          : videoFilterResult.filterComplex;
+        const videoMap = videoGraph.filterGraph ? `[${videoGraph.outputLabel}]` : '0:v:0';
+
         args.push(
-          '-filter_complex', videoFilterResult.filterComplex,
-          '-map', '0:v:0',
+          '-filter_complex', combinedGraph,
+          '-map', videoMap,
           '-map', `[${videoFilterResult.outputLabel}]`
         );
       } else {
-        // Video từ input[0], vocal tách riêng từ input[1], beat từ input[2]
+        // Video từ input[0], audio đã xử lý từ input[1]
         const tempAudioOut = path.join(TMP_DIR, `mixed_audio_${id}.wav`);
         prepared.cleanupPaths.push(tempAudioOut);
 
@@ -512,16 +616,19 @@ async function renderFull({
           args.push('-ss', trimStart.toFixed(2));
           if (trimDuration > 0) args.push('-t', trimDuration.toFixed(2));
         }
-        args.push('-i', inputPath, '-i', tempAudioOut, '-map', '0:v:0', '-map', '1:a:0');
+        args.push('-i', inputPath, '-i', tempAudioOut);
+        if (videoGraph.filterGraph) {
+          args.push(
+            '-filter_complex', videoGraph.filterGraph,
+            '-map', `[${videoGraph.outputLabel}]`,
+            '-map', '1:a:0'
+          );
+        } else {
+          args.push('-map', '0:v:0', '-map', '1:a:0');
+        }
       }
 
       if (!canCopyVideo) {
-        if (needsScale) {
-          args.push(
-            '-vf',
-            `scale=w='if(gt(iw,ih),min(${scaleBound},iw),-2)':h='if(gt(iw,ih),-2,min(${scaleBound},ih))'`
-          );
-        }
         args.push('-c:v', 'libx264', '-preset', 'veryfast', '-crf', crf, '-pix_fmt', 'yuv420p');
       } else {
         args.push('-c:v', 'copy');
@@ -595,16 +702,23 @@ async function renderVisualizer({
   }
 
   const quality = normalizeQuality(rawQuality);
+  const params = normalizeParams(rawParams);
+  const vizDims = resolveVideoOutputDimensions(
+    params.video.aspectRatio,
+    quality,
+    0,
+    0,
+    true
+  ) || { width: 720, height: 1280 };
   const vizSpec =
     quality === 'compact'
-      ? { width: 720, height: 1280, fps: 24, crf: '26', aBitrate: '128k', ar: '44100' }
+      ? { width: vizDims.width, height: vizDims.height, fps: 24, crf: '26', aBitrate: '128k', ar: '44100' }
       : quality === 'high'
-        ? { width: 1080, height: 1920, fps: 30, crf: '20', aBitrate: '256k', ar: '44100' }
+        ? { width: vizDims.width, height: vizDims.height, fps: 30, crf: '20', aBitrate: '256k', ar: '44100' }
         : quality === 'master'
-          ? { width: 1080, height: 1920, fps: 30, crf: '17', aBitrate: '320k', ar: '48000' }
-          : { width: 720, height: 1280, fps: 25, crf: '22', aBitrate: '192k', ar: '44100' };
+          ? { width: vizDims.width, height: vizDims.height, fps: 30, crf: '17', aBitrate: '320k', ar: '48000' }
+          : { width: vizDims.width, height: vizDims.height, fps: 25, crf: '22', aBitrate: '192k', ar: '44100' };
 
-  const params = normalizeParams(rawParams);
   const hasTrim = params.trimStart > 0 || (params.trimEnd > 0 && params.trimEnd < (probe.duration || Infinity));
   const trimStart = params.trimStart;
   const trimDuration = params.trimEnd > params.trimStart ? params.trimEnd - params.trimStart : 0;
@@ -639,6 +753,23 @@ async function renderVisualizer({
     );
     await runCommand(ffmpegPath, audioArgs, 'ffmpeg-viz-audio');
 
+    let assFilePath = null;
+    if (params.video.textLayers.length > 0) {
+      const assContent = generateAssSubtitle(params.video.textLayers, {
+        width: vizSpec.width,
+        height: vizSpec.height,
+        durationSec: probe.duration || 0,
+        trimStart: hasTrim ? trimStart : 0,
+        trimEnd: params.trimEnd,
+        speed: params.video.speed,
+      });
+      if (assContent) {
+        assFilePath = path.join(TMP_DIR, `text_viz_${id}.ass`);
+        fs.writeFileSync(assFilePath, assContent, 'utf8');
+        prepared.cleanupPaths.push(assFilePath);
+      }
+    }
+
     const hasBgImage = Boolean(bgImagePath && fs.existsSync(bgImagePath));
     const viz = buildVisualizerFilterComplex({
       hasBgImage,
@@ -646,6 +777,7 @@ async function renderVisualizer({
       width: vizSpec.width,
       height: vizSpec.height,
       fps: vizSpec.fps,
+      assFilePath,
     });
 
     const vizArgs = ['-y'];
@@ -694,6 +826,8 @@ async function prepareRealtimeAudio({
   inputPath,
   pitchSemitones = 0,
   isolateVocal = false,
+  speed = 1,
+  preservePitch = true,
 }) {
   ensureTmpDir();
   const probe = await probeMedia(inputPath);
@@ -705,9 +839,17 @@ async function prepareRealtimeAudio({
   const sampleRate = dur <= 360 ? '44100' : '32000';
   const bitrate = dur <= 360 ? '128k' : '96k';
   const pitch = Number(pitchSemitones) || 0;
-  const hasPitch = Math.abs(pitch) >= 0.05;
-  const pitchFilter = hasPitch
-    ? `rubberband=pitch=${Math.pow(2, pitch / 12).toFixed(6)}:formant=preserved`
+  const s = Math.max(0.5, Math.min(2, Number(speed) || 1));
+  const shouldCompensateSpeed = Boolean(preservePitch) && Math.abs(s - 1) >= 0.01;
+  const compPitchRatio = shouldCompensateSpeed
+    ? Math.pow(2, pitch / 12) / s
+    : Math.pow(2, pitch / 12);
+  const needsPitchFilter = Math.abs(compPitchRatio - 1) >= 0.002;
+  const pitchFilter = needsPitchFilter
+    ? `rubberband=pitch=${compPitchRatio.toFixed(6)}:formant=preserved`
+    : null;
+  const beatCompFilter = shouldCompensateSpeed
+    ? `rubberband=pitch=${(1 / s).toFixed(6)}:formant=preserved`
     : null;
 
   const id = uuidv4().slice(0, 12);
@@ -730,11 +872,10 @@ async function prepareRealtimeAudio({
 
       beatFilename = `rt_beat_${id}.mp3`;
       const beatOutPath = path.join(TMP_DIR, beatFilename);
-      await runCommand(
-        ffmpegPath,
-        ['-y', '-i', sepBeatPath, '-vn', '-c:a', 'libmp3lame', '-b:a', bitrate, '-ar', sampleRate, '-ac', '2', beatOutPath],
-        'ffmpeg-rt-beat'
-      );
+      const beatArgs = ['-y', '-i', sepBeatPath, '-vn'];
+      if (beatCompFilter) beatArgs.push('-af', beatCompFilter);
+      beatArgs.push('-c:a', 'libmp3lame', '-b:a', bitrate, '-ar', sampleRate, '-ac', '2', beatOutPath);
+      await runCommand(ffmpegPath, beatArgs, 'ffmpeg-rt-beat');
     } else {
       const args = ['-y', '-i', inputPath, '-vn'];
       if (pitchFilter) args.push('-af', pitchFilter);
@@ -749,6 +890,103 @@ async function prepareRealtimeAudio({
     probe,
     vocalFilename,
     beatFilename,
+  };
+}
+
+/**
+ * Kết xuất 1 khung hình JPEG chuẩn màu & bố cục FFmpeg để xem trước chính xác trước khi xuất.
+ */
+async function renderPreviewFrame({
+  inputPath,
+  params: rawParams = {},
+  timeSec = 0,
+}) {
+  ensureTmpDir();
+  const probe = await probeMedia(inputPath);
+  if (!probe.hasVideo) {
+    throw new Error('File không có hình ảnh để xem trước khung hình.');
+  }
+
+  const params = normalizeParams(rawParams);
+  const maxDur = Math.max(0, (probe.duration || 0) - 0.1);
+  const seekTime = Math.max(0, Math.min(Number(timeSec) || 0, maxDur));
+
+  const even = (n) => Math.max(64, Math.round(n / 2) * 2);
+  let targetWidth = null;
+  let targetHeight = null;
+  let maxScaleBound = null;
+
+  if (params.video.aspectRatio !== 'original') {
+    const fullDims = resolveVideoOutputDimensions(
+      params.video.aspectRatio,
+      'compact',
+      probe.width,
+      probe.height,
+      false
+    );
+    if (fullDims) {
+      const scale = Math.min(1, 540 / Math.max(fullDims.width, fullDims.height));
+      targetWidth = even(fullDims.width * scale);
+      targetHeight = even(fullDims.height * scale);
+    }
+  } else {
+    maxScaleBound = 540;
+  }
+
+  const effSize = resolveEffectiveVideoSize(
+    targetWidth && targetHeight ? { width: targetWidth, height: targetHeight } : null,
+    Boolean(maxScaleBound),
+    maxScaleBound || 540,
+    probe.width,
+    probe.height
+  );
+
+  let assFilePath = null;
+  if (params.video.textLayers.length > 0) {
+    const assContent = generateAssSubtitle(params.video.textLayers, {
+      width: effSize.width,
+      height: effSize.height,
+      durationSec: probe.duration || 0,
+      forFramePreview: true,
+      previewTimeSec: seekTime,
+    });
+    if (assContent) {
+      assFilePath = path.join(TMP_DIR, `text_frame_${uuidv4().slice(0, 12)}.ass`);
+      fs.writeFileSync(assFilePath, assContent, 'utf8');
+    }
+  }
+
+  const videoGraph = buildVideoFilterGraph(params.video, {
+    inputLabel: '0:v:0',
+    outputLabel: 'vid_out',
+    targetWidth,
+    targetHeight,
+    maxScaleBound,
+    sourceFps: probe.fps || 30,
+    forFramePreview: true,
+    assFilePath,
+  });
+
+  const filename = `vframe_${uuidv4().slice(0, 12)}.jpg`;
+  const outPath = path.join(TMP_DIR, filename);
+
+  const args = ['-y', '-ss', seekTime.toFixed(2), '-i', inputPath];
+  if (videoGraph.filterGraph) {
+    args.push('-filter_complex', videoGraph.filterGraph, '-map', `[${videoGraph.outputLabel}]`);
+  }
+  args.push('-frames:v', '1', '-q:v', '3', outPath);
+
+  try {
+    await runCommand(ffmpegPath, args, 'ffmpeg-preview-frame');
+  } finally {
+    safeUnlink(assFilePath);
+  }
+  const outProbe = await probeMedia(outPath);
+
+  return {
+    filename,
+    width: outProbe.width || effSize.width,
+    height: outProbe.height || effSize.height,
   };
 }
 
@@ -768,6 +1006,7 @@ module.exports = {
   renderFull,
   renderVisualizer,
   prepareRealtimeAudio,
+  renderPreviewFrame,
   getTempFilePath,
   safeUnlink,
   ffmpegPath,

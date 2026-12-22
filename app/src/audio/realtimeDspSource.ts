@@ -26,6 +26,7 @@ export interface StudioDspRuntime {
   setParams: (params: StudioParams) => void;
   setMonitorMode: (mode: RealtimeMonitorMode) => void;
   setTrim: (startSec: number, endSec: number) => void;
+  setPlaybackRate: (rate: number) => void;
   dispose: () => void;
 }
 
@@ -121,6 +122,7 @@ const ENGINE_SCRIPT = `(function () {
     var startCtxTime = 0;
     var startOffset = 0;
     var pauseOffset = 0;
+    var playbackRate = 1.0;
     var lastSyncMs = 0;
     var tickTimer = null;
 
@@ -432,7 +434,7 @@ const ENGINE_SCRIPT = `(function () {
       if (!vocalBuffer) return 0;
       if (!isPlaying || !ctx) return pauseOffset;
       var elapsed = Math.max(0, ctx.currentTime - startCtxTime);
-      return Math.min(getEffectiveEnd(), startOffset + elapsed);
+      return Math.min(getEffectiveEnd(), startOffset + elapsed * playbackRate);
     }
 
     function computePeak(analyser, buf) {
@@ -483,26 +485,27 @@ const ENGINE_SCRIPT = `(function () {
       if (!isFinite(startAt) || startAt < trimStart || startAt >= end - 0.08) {
         startAt = Math.max(0, Math.min(trimStart, Math.max(0, vocalBuffer.duration - 0.1)));
       }
-      var playLen = Math.max(0.05, vocalBuffer.duration - startAt);
       var syncSec = (Number(params.syncMs) || 0) / 1000;
       lastSyncMs = Number(params.syncMs) || 0;
 
       var now = ctx.currentTime + 0.025;
       vocalSource = ctx.createBufferSource();
       vocalSource.buffer = vocalBuffer;
+      vocalSource.playbackRate.value = playbackRate;
       vocalSource.connect(nodes.vocalInput);
 
-      var vWhen = syncSec > 0 && beatBuffer ? now + syncSec : now;
-      vocalSource.start(vWhen, startAt, playLen);
+      var vWhen = syncSec > 0 && beatBuffer ? now + syncSec / playbackRate : now;
+      vocalSource.start(vWhen, startAt);
 
       if (beatBuffer) {
         var beatOffset = Math.max(0, startAt);
         if (beatOffset < beatBuffer.duration - 0.05) {
           beatSource = ctx.createBufferSource();
           beatSource.buffer = beatBuffer;
+          beatSource.playbackRate.value = playbackRate;
           beatSource.connect(nodes.beatInput);
-          var bWhen = syncSec < 0 ? now + Math.abs(syncSec) : now;
-          beatSource.start(bWhen, beatOffset, beatBuffer.duration - beatOffset);
+          var bWhen = syncSec < 0 ? now + Math.abs(syncSec) / playbackRate : now;
+          beatSource.start(bWhen, beatOffset);
         }
       }
 
@@ -616,6 +619,27 @@ const ENGINE_SCRIPT = `(function () {
         trimEnd = Math.max(0, Number(endSec) || 0);
         if (trimEnd <= trimStart) trimEnd = 0;
       },
+      setPlaybackRate: function (nextRate) {
+        var r = Number(nextRate);
+        if (!isFinite(r) || r <= 0) r = 1;
+        r = Math.max(0.5, Math.min(2.0, r));
+        if (Math.abs(r - playbackRate) < 0.001) return;
+        if (isPlaying && ctx) {
+          var cur = getCurrentTime();
+          startOffset = cur;
+          startCtxTime = ctx.currentTime;
+          pauseOffset = cur;
+          playbackRate = r;
+          if (vocalSource && vocalSource.playbackRate) {
+            vocalSource.playbackRate.setValueAtTime(r, ctx.currentTime);
+          }
+          if (beatSource && beatSource.playbackRate) {
+            beatSource.playbackRate.setValueAtTime(r, ctx.currentTime);
+          }
+        } else {
+          playbackRate = r;
+        }
+      },
       dispose: function () {
         stopSources();
         stopTick();
@@ -668,6 +692,7 @@ const ENGINE_SCRIPT = `(function () {
         case 'params': engine.setParams(cmd.params); break;
         case 'monitor': engine.setMonitorMode(cmd.mode); break;
         case 'trim': engine.setTrim(cmd.startSec, cmd.endSec); break;
+        case 'rate': engine.setPlaybackRate(cmd.rate); break;
         case 'clear': engine.clearSlot(cmd.slot); break;
       }
     };

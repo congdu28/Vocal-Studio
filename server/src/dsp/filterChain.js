@@ -126,6 +126,87 @@ const PRESETS = [
   },
 ];
 
+const { escapeFFmpegFilterPath } = require('./assGenerator');
+
+const DEFAULT_VIDEO_PARAMS = {
+  aspectRatio: 'original',
+  fitMode: 'crop',
+  speed: 1,
+  preservePitch: true,
+  filterPreset: 'none',
+  brightness: 0,
+  contrast: 0,
+  saturation: 0,
+  temperature: 0,
+  sharpen: 0,
+  vignette: 0,
+  textLayers: [],
+};
+
+const VALID_TEXT_STYLES = ['classic', 'pill', 'karaoke', 'cinema', 'neon'];
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+function safeHex(val, fallback) {
+  return typeof val === 'string' && HEX_COLOR_RE.test(val.trim())
+    ? val.trim().toUpperCase()
+    : fallback;
+}
+
+function normalizeTextLayer(raw = {}, idx = 0) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const stylePreset = VALID_TEXT_STYLES.includes(src.stylePreset)
+    ? src.stylePreset
+    : 'classic';
+  const startSec = Math.max(0, Number(clamp(src.startSec, 0, 7200, 0).toFixed(2)));
+  const rawEnd = Number(clamp(src.endSec, 0, 7200, 0).toFixed(2));
+  const endSec = rawEnd > startSec ? rawEnd : 0;
+
+  return {
+    id:
+      typeof src.id === 'string' && src.id.trim()
+        ? src.id.trim().slice(0, 48)
+        : `txt_${idx}`,
+    text: typeof src.text === 'string' ? src.text.slice(0, 240) : '',
+    x: Number(clamp(src.x, 0.08, 0.92, 0.5).toFixed(3)),
+    y: Number(clamp(src.y, 0.08, 0.92, 0.78).toFixed(3)),
+    fontSize: Math.round(clamp(src.fontSize, 24, 96, 48)),
+    color: safeHex(src.color, '#FFFFFF'),
+    bgColor: src.bgColor ? safeHex(src.bgColor, '#000000') : null,
+    bgOpacity: Math.round(clamp(src.bgOpacity, 0, 100, 0)),
+    outlineColor: safeHex(src.outlineColor, '#000000'),
+    outlineWidth: Number(clamp(src.outlineWidth, 0, 6, 3).toFixed(1)),
+    bold: normalizeBool(src.bold, true),
+    italic: normalizeBool(src.italic, false),
+    stylePreset,
+    startSec,
+    endSec,
+    fade: normalizeBool(src.fade, true),
+  };
+}
+
+function normalizeTextLayers(raw) {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .slice(0, 12)
+    .filter((item) => item && typeof item === 'object')
+    .map((item, idx) => normalizeTextLayer(item, idx));
+}
+
+const VIDEO_FILTER_PRESETS = [
+  { id: 'none', brightness: 0, contrast: 0, saturation: 0, temperature: 0, vignette: 0, fadeLift: 0 },
+  { id: 'vivid', brightness: 4, contrast: 12, saturation: 32, temperature: 4, vignette: 0, fadeLift: 0 },
+  { id: 'warm', brightness: 3, contrast: 6, saturation: 10, temperature: 26, vignette: 0, fadeLift: 0 },
+  { id: 'cool', brightness: 2, contrast: 8, saturation: 5, temperature: -26, vignette: 0, fadeLift: 0 },
+  { id: 'cinema', brightness: -2, contrast: 18, saturation: -8, temperature: 6, vignette: 28, fadeLift: 0, cinemaGrade: true },
+  { id: 'vintage', brightness: 2, contrast: -6, saturation: -22, temperature: 18, vignette: 32, fadeLift: 16, sepia: true },
+  { id: 'bw', brightness: 0, contrast: 16, saturation: -100, temperature: 0, vignette: 14, fadeLift: 0, grayscale: true },
+  { id: 'fade', brightness: 5, contrast: -16, saturation: -18, temperature: 0, vignette: 10, fadeLift: 24 },
+];
+
+const VALID_RATIOS = ['original', '9:16', '16:9', '1:1', '4:5', '3:4'];
+const VALID_FIT_MODES = ['crop', 'blur', 'pad'];
+const VALID_FILTERS = VIDEO_FILTER_PRESETS.map((p) => p.id);
+
 const DEFAULT_PARAMS = {
   presetId: 'ballad',
   denoise: 45,
@@ -146,6 +227,7 @@ const DEFAULT_PARAMS = {
   syncMs: 0,
   trimStart: 0,
   trimEnd: 0,
+  video: { ...DEFAULT_VIDEO_PARAMS },
 };
 
 function clamp(value, min, max, fallback) {
@@ -159,6 +241,121 @@ function normalizeBool(value, fallback) {
   if (value === 'true' || value === 1 || value === '1') return true;
   if (value === 'false' || value === 0 || value === '0') return false;
   return fallback;
+}
+
+function normalizeVideoParams(raw = {}) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const aspectRatio = VALID_RATIOS.includes(src.aspectRatio)
+    ? src.aspectRatio
+    : DEFAULT_VIDEO_PARAMS.aspectRatio;
+  const fitMode = VALID_FIT_MODES.includes(src.fitMode)
+    ? src.fitMode
+    : DEFAULT_VIDEO_PARAMS.fitMode;
+  const filterPreset = VALID_FILTERS.includes(src.filterPreset)
+    ? src.filterPreset
+    : DEFAULT_VIDEO_PARAMS.filterPreset;
+  const speed = Number(clamp(src.speed, 0.5, 2.0, 1).toFixed(2));
+
+  return {
+    aspectRatio,
+    fitMode,
+    speed,
+    preservePitch: normalizeBool(src.preservePitch, true),
+    filterPreset,
+    brightness: Math.round(clamp(src.brightness, -50, 50, 0)),
+    contrast: Math.round(clamp(src.contrast, -50, 50, 0)),
+    saturation: Math.round(clamp(src.saturation, -100, 100, 0)),
+    temperature: Math.round(clamp(src.temperature, -50, 50, 0)),
+    sharpen: Math.round(clamp(src.sharpen, 0, 100, 0)),
+    vignette: Math.round(clamp(src.vignette, 0, 100, 0)),
+    textLayers: normalizeTextLayers(src.textLayers),
+  };
+}
+
+function hasActiveColorEdits(v = {}) {
+  return (
+    v.filterPreset !== 'none' ||
+    Math.abs(v.brightness || 0) >= 1 ||
+    Math.abs(v.contrast || 0) >= 1 ||
+    Math.abs(v.saturation || 0) >= 1 ||
+    Math.abs(v.temperature || 0) >= 1 ||
+    (v.sharpen || 0) >= 1 ||
+    (v.vignette || 0) >= 1
+  );
+}
+
+function hasActiveTextLayers(v = {}) {
+  return Array.isArray(v.textLayers) && v.textLayers.some((l) => typeof l.text === 'string' && l.text.trim().length > 0);
+}
+
+function hasActiveVideoEdits(v = {}) {
+  return (
+    v.aspectRatio !== 'original' ||
+    Math.abs((v.speed ?? 1) - 1) >= 0.01 ||
+    hasActiveColorEdits(v) ||
+    hasActiveTextLayers(v)
+  );
+}
+
+function resolveVideoOutputDimensions(
+  aspectRatio = 'original',
+  quality = 'standard',
+  sourceW = 0,
+  sourceH = 0,
+  isVisualizer = false
+) {
+  if (!isVisualizer && aspectRatio === 'original') {
+    return null;
+  }
+
+  const effectiveRatio = aspectRatio === 'original' ? '9:16' : aspectRatio;
+
+  let base = 1080;
+  if (isVisualizer) {
+    base = quality === 'compact' || quality === 'standard' ? 720 : 1080;
+  } else if (quality === 'compact') {
+    base = 720;
+  } else if (quality === 'master') {
+    base = Math.max(sourceW || 0, sourceH || 0) >= 2160 ? 2160 : 1080;
+  } else {
+    base = 1080;
+  }
+
+  const even = (val) => Math.max(2, Math.round(val / 2) * 2);
+
+  switch (effectiveRatio) {
+    case '9:16':
+      return { width: even(base), height: even((base * 16) / 9) };
+    case '16:9':
+      return { width: even((base * 16) / 9), height: even(base) };
+    case '1:1':
+      return { width: even(base), height: even(base) };
+    case '4:5':
+      return { width: even(base), height: even((base * 5) / 4) };
+    case '3:4':
+      return { width: even(base), height: even((base * 4) / 3) };
+    default:
+      return { width: even(base), height: even((base * 16) / 9) };
+  }
+}
+
+function buildAtempoChain(factor) {
+  const stages = [];
+  let f = Number(factor);
+  if (!Number.isFinite(f) || f <= 0) return stages;
+
+  while (f > 2.0) {
+    stages.push('atempo=2.0');
+    f /= 2.0;
+  }
+  while (f < 0.5) {
+    stages.push('atempo=0.5');
+    f /= 0.5;
+  }
+  if (Math.abs(f - 1) >= 0.001) {
+    stages.push(`atempo=${f.toFixed(5)}`);
+  }
+  return stages;
 }
 
 function normalizeParams(raw = {}) {
@@ -197,6 +394,7 @@ function normalizeParams(raw = {}) {
     syncMs: Math.round(clamp(input.syncMs, -2000, 2000, 0)),
     trimStart,
     trimEnd,
+    video: normalizeVideoParams(input.video),
   };
 }
 
@@ -274,10 +472,31 @@ function buildVocalFilterGraph(rawParams, options = {}) {
     preFilters.push('adeclick=w=55:o=75:a=2:t=2');
   }
 
-  // 1.5. Pitch Shift (giữ nguyên âm sắc formant bằng rubberband)
-  if (Math.abs(params.pitchSemitones) >= 0.05) {
-    const pitchRatio = Math.pow(2, params.pitchSemitones / 12).toFixed(6);
-    preFilters.push(`rubberband=pitch=${pitchRatio}:formant=preserved`);
+  const speed = params.video.speed;
+  const hasSpeed = Math.abs(speed - 1) >= 0.01;
+  const preservePitch = params.video.preservePitch;
+  const pitchSemitones = params.pitchSemitones;
+  const pitchRatio = Math.pow(2, pitchSemitones / 12);
+
+  // 1.5. Pitch Shift + Speed (giữ formant bằng rubberband khi bật giữ cao độ)
+  if (preservePitch) {
+    if (Math.abs(pitchSemitones) >= 0.05) {
+      preFilters.push(`rubberband=pitch=${pitchRatio.toFixed(6)}:formant=preserved`);
+    }
+    if (hasSpeed) {
+      const tempoStages = buildAtempoChain(speed);
+      if (tempoStages.length > 0) preFilters.push(...tempoStages);
+    }
+  } else {
+    // Slowed+Reverb / Nightcore: tốc độ kéo theo cao độ tự nhiên
+    const rateRatio = speed * pitchRatio;
+    if (Math.abs(rateRatio - 1) >= 0.002) {
+      preFilters.push(`asetrate=${Math.round(44100 * rateRatio)},aresample=44100`);
+    }
+    if (Math.abs(pitchSemitones) >= 0.05) {
+      const tempoStages = buildAtempoChain(1 / pitchRatio);
+      if (tempoStages.length > 0) preFilters.push(...tempoStages);
+    }
   }
 
   // 2. High-pass lọc ù nền / tiếng va chạm mic
@@ -418,10 +637,20 @@ function buildVocalFilterGraph(rawParams, options = {}) {
       beatPost.push('asetpts=PTS-STARTPTS');
     }
 
-    if (params.syncMs > 0) {
-      vocalPost.push(`adelay=${params.syncMs}|${params.syncMs}`);
-    } else if (params.syncMs < 0) {
-      const absMs = Math.abs(params.syncMs);
+    if (hasSpeed) {
+      if (preservePitch) {
+        const beatTempo = buildAtempoChain(speed);
+        if (beatTempo.length > 0) beatPost.push(...beatTempo);
+      } else {
+        beatPost.push(`asetrate=${Math.round(44100 * speed)},aresample=44100`);
+      }
+    }
+
+    const scaledSyncMs = Math.round(params.syncMs / speed);
+    if (scaledSyncMs > 0) {
+      vocalPost.push(`adelay=${scaledSyncMs}|${scaledSyncMs}`);
+    } else if (scaledSyncMs < 0) {
+      const absMs = Math.abs(scaledSyncMs);
       beatPost.push(`adelay=${absMs}|${absMs}`);
     }
 
@@ -463,7 +692,193 @@ function buildVocalFilterGraph(rawParams, options = {}) {
 }
 
 /**
- * Xây dựng filter_complex tạo Video Sóng Âm dọc 9:16 (720x1280, 25fps) bằng filter built-in LGPLv3.
+ * Xây dựng filter graph hình ảnh 100% LGPLv3 (KHÔNG dùng eq, boxblur, colormatrix).
+ * Đồng nhất tuyệt đối với app/src/dsp/filterChain.ts.
+ */
+function buildVideoFilterGraph(rawVideo, options = {}) {
+  const v = normalizeVideoParams(rawVideo);
+  const inputLabel = options.inputLabel || '0:v:0';
+  const outputLabel = options.outputLabel || 'vid_out';
+  const speed = options.forFramePreview ? 1 : v.speed;
+  const hasSpeed = Math.abs(speed - 1) >= 0.01;
+  const targetFps = Math.max(24, Math.min(60, Math.round(options.sourceFps || 30)));
+  const hasAss = Boolean(options.assFilePath);
+
+  const colorFilters = [];
+  const preset = VIDEO_FILTER_PRESETS.find((p) => p.id === v.filterPreset) || VIDEO_FILTER_PRESETS[0];
+
+  const effBright = clamp(v.brightness + preset.brightness, -80, 80, 0);
+  const effContrast = clamp(v.contrast + preset.contrast, -80, 80, 0);
+  const effSat = clamp(v.saturation + preset.saturation, -100, 120, 0);
+  const effTemp = clamp(v.temperature + preset.temperature, -80, 80, 0);
+  const effVig = clamp(v.vignette + preset.vignette, 0, 100, 0);
+  const fadeLift = clamp(preset.fadeLift || 0, 0, 60, 0);
+
+  if (Math.abs(effBright) >= 1 || Math.abs(effContrast) >= 1 || fadeLift > 0) {
+    const c = clamp(1 + effContrast / 100, 0.45, 1.8, 1).toFixed(3);
+    const b = ((effBright / 50) * 45).toFixed(2);
+    const lift = fadeLift.toFixed(1);
+    const liftScale = (1 - fadeLift / 255).toFixed(4);
+    colorFilters.push(
+      `lutyuv=y='clip(((val-128)*${c}+128+${b})*${liftScale}+${lift},0,255)'`
+    );
+  }
+
+  if (preset.grayscale) {
+    colorFilters.push('hue=s=0');
+  } else if (Math.abs(effSat) >= 1) {
+    const sat = clamp(1 + effSat / 100, 0, 2.5, 1).toFixed(3);
+    colorFilters.push(`hue=s=${sat}`);
+  }
+
+  if (preset.sepia) {
+    colorFilters.push(
+      'colorchannelmixer=rr=0.92:rg=0.10:rb=0.04:gr=0.05:gg=0.90:gb=0.04:br=0.03:bg=0.08:bb=0.78'
+    );
+  }
+
+  let rs = 0;
+  let gs = 0;
+  let bs = 0;
+  let rm = 0;
+  let gm = 0;
+  let bm = 0;
+  let rh = 0;
+  let gh = 0;
+  let bh = 0;
+
+  if (Math.abs(effTemp) >= 1) {
+    const t = effTemp / 50;
+    rm += t * 0.14;
+    bm -= t * 0.14;
+    rh += t * 0.08;
+    bh -= t * 0.08;
+  }
+
+  if (preset.cinemaGrade) {
+    rs -= 0.12;
+    gs += 0.03;
+    bs += 0.14;
+    rh += 0.14;
+    gh += 0.04;
+    bh -= 0.10;
+  }
+
+  const cBal = (x) => clamp(x, -0.8, 0.8, 0);
+  rs = cBal(rs);
+  gs = cBal(gs);
+  bs = cBal(bs);
+  rm = cBal(rm);
+  gm = cBal(gm);
+  bm = cBal(bm);
+  rh = cBal(rh);
+  gh = cBal(gh);
+  bh = cBal(bh);
+
+  if (
+    Math.abs(rs) >= 0.01 ||
+    Math.abs(gs) >= 0.01 ||
+    Math.abs(bs) >= 0.01 ||
+    Math.abs(rm) >= 0.01 ||
+    Math.abs(gm) >= 0.01 ||
+    Math.abs(bm) >= 0.01 ||
+    Math.abs(rh) >= 0.01 ||
+    Math.abs(gh) >= 0.01 ||
+    Math.abs(bh) >= 0.01
+  ) {
+    colorFilters.push(
+      `colorbalance=rs=${rs.toFixed(3)}:gs=${gs.toFixed(3)}:bs=${bs.toFixed(3)}:rm=${rm.toFixed(3)}:gm=${gm.toFixed(3)}:bm=${bm.toFixed(3)}:rh=${rh.toFixed(3)}:gh=${gh.toFixed(3)}:bh=${bh.toFixed(3)}`
+    );
+  }
+
+  if (v.sharpen > 0) {
+    const la = ((v.sharpen / 100) * 1.3).toFixed(2);
+    colorFilters.push(`unsharp=5:5:${la}:5:5:0.0`);
+  }
+
+  if (effVig > 0) {
+    const angle = (0.25 + (effVig / 100) * 0.65).toFixed(3);
+    colorFilters.push(`vignette=angle=${angle}:mode=forward`);
+  }
+
+  const hasTargetDims = Boolean(options.targetWidth && options.targetHeight);
+  const hasMaxBound = Boolean(!hasTargetDims && options.maxScaleBound);
+  const hasFraming = hasTargetDims || hasMaxBound;
+
+  if (!hasSpeed && !hasFraming && colorFilters.length === 0 && !hasAss) {
+    return {
+      filterGraph: null,
+      outputLabel: inputLabel,
+      hasEdits: false,
+    };
+  }
+
+  const chains = [];
+  let cur = inputLabel;
+
+  if (hasSpeed && speed > 1) {
+    chains.push(`[${cur}]setpts=PTS/${speed.toFixed(4)},fps=${targetFps}[vid_spd_pre]`);
+    cur = 'vid_spd_pre';
+  }
+
+  if (hasTargetDims && options.targetWidth && options.targetHeight) {
+    const W = Math.max(2, Math.floor(options.targetWidth / 2) * 2);
+    const H = Math.max(2, Math.floor(options.targetHeight / 2) * 2);
+
+    if (v.fitMode === 'blur') {
+      const BW = Math.max(64, Math.floor(W / 8) * 2);
+      const BH = Math.max(64, Math.floor(H / 8) * 2);
+      chains.push(`[${cur}]split=2[vid_bg_src][vid_fg_src]`);
+      chains.push(
+        `[vid_bg_src]scale=${BW}:${BH}:force_original_aspect_ratio=increase,crop=${BW}:${BH},avgblur=sizeX=8:sizeY=8,colorchannelmixer=rr=0.58:gg=0.58:bb=0.60,scale=${W}:${H}:flags=bilinear,setsar=1[vid_bg]`
+      );
+      chains.push(
+        `[vid_fg_src]scale=${W}:${H}:force_original_aspect_ratio=decrease,setsar=1[vid_fg]`
+      );
+      chains.push(`[vid_bg][vid_fg]overlay=(W-w)/2:(H-h)/2[vid_framed]`);
+      cur = 'vid_framed';
+    } else if (v.fitMode === 'pad') {
+      chains.push(
+        `[${cur}]scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1[vid_framed]`
+      );
+      cur = 'vid_framed';
+    } else {
+      chains.push(
+        `[${cur}]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},setsar=1[vid_framed]`
+      );
+      cur = 'vid_framed';
+    }
+  } else if (hasMaxBound && options.maxScaleBound) {
+    const bound = Math.max(64, Math.floor(options.maxScaleBound / 2) * 2);
+    chains.push(
+      `[${cur}]scale=w='if(gt(iw,ih),min(${bound},iw),-2)':h='if(gt(iw,ih),-2,min(${bound},ih))',setsar=1[vid_framed]`
+    );
+    cur = 'vid_framed';
+  }
+
+  const tailFilters = [...colorFilters];
+  if (hasSpeed && speed < 1) {
+    tailFilters.push(`setpts=PTS/${speed.toFixed(4)}`, `fps=${targetFps}`);
+  }
+  if (options.assFilePath) {
+    tailFilters.push(`ass=filename='${escapeFFmpegFilterPath(options.assFilePath)}'`);
+  }
+
+  if (tailFilters.length > 0) {
+    chains.push(`[${cur}]${tailFilters.join(',')}[${outputLabel}]`);
+  } else {
+    chains.push(`[${cur}]null[${outputLabel}]`);
+  }
+
+  return {
+    filterGraph: chains.join(';'),
+    outputLabel,
+    hasEdits: true,
+  };
+}
+
+/**
+ * Xây dựng filter_complex tạo Video Sóng Âm đa tỉ lệ bằng filter built-in LGPLv3.
  */
 function buildVisualizerFilterComplex({
   hasBgImage = false,
@@ -471,21 +886,26 @@ function buildVisualizerFilterComplex({
   width = 720,
   height = 1280,
   fps = 25,
+  assFilePath = null,
 } = {}) {
+  const heightRatio = height > width ? 0.22 : height === width ? 0.26 : 0.32;
   const waveW = Math.floor((width * 0.91) / 2) * 2;
-  const waveH = Math.floor((height * 0.22) / 2) * 2;
+  const waveH = Math.floor((height * heightRatio) / 2) * 2;
   const audioIdx = hasBgImage ? '1:a' : '0:a';
   const waveFilter =
     style === 'bars'
       ? `[${audioIdx}]showfreqs=s=${waveW}x${waveH}:mode=bar:ascale=sqrt:fscale=log:colors=0x0A84FF|0x5AC8FA:win_size=2048[wave]`
       : `[${audioIdx}]showwaves=s=${waveW}x${waveH}:mode=cline:rate=${fps}:colors=0x0A84FF|0x5AC8FA:scale=sqrt[wave]`;
+  const assChain = assFilePath
+    ? `,ass=filename='${escapeFFmpegFilterPath(assFilePath)}'`
+    : '';
 
   if (hasBgImage) {
     return {
       filterComplex: [
         `[0:v]scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},setsar=1,colorchannelmixer=rr=0.55:gg=0.55:bb=0.58[bg]`,
         waveFilter,
-        '[bg][wave]overlay=(W-w)/2:(H-h)/2:shortest=1[vout]',
+        `[bg][wave]overlay=(W-w)/2:(H-h)/2:shortest=1${assChain}[vout]`,
       ].join(';'),
       outputLabel: 'vout',
       audioMap: '1:a:0',
@@ -496,7 +916,7 @@ function buildVisualizerFilterComplex({
     filterComplex: [
       `color=c=0x0B0E18:s=${width}x${height}:r=${fps}[bg]`,
       waveFilter,
-      '[bg][wave]overlay=(W-w)/2:(H-h)/2:shortest=1[vout]',
+      `[bg][wave]overlay=(W-w)/2:(H-h)/2:shortest=1${assChain}[vout]`,
     ].join(';'),
     outputLabel: 'vout',
     audioMap: '0:a:0',
@@ -506,8 +926,19 @@ function buildVisualizerFilterComplex({
 module.exports = {
   PRESETS,
   DEFAULT_PARAMS,
+  DEFAULT_VIDEO_PARAMS,
+  VIDEO_FILTER_PRESETS,
   normalizeParams,
+  normalizeVideoParams,
+  normalizeTextLayer,
+  normalizeTextLayers,
+  hasActiveColorEdits,
+  hasActiveTextLayers,
+  hasActiveVideoEdits,
+  resolveVideoOutputDimensions,
+  buildAtempoChain,
   buildVocalFilterGraph,
+  buildVideoFilterGraph,
   buildDspSeparationFilters,
   buildVisualizerFilterComplex,
 };

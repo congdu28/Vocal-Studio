@@ -1,4 +1,5 @@
 import { StudioParams, StudioPreset } from '../types/studio';
+import { DEFAULT_VIDEO_PARAMS } from './videoEdit';
 
 export const PRESETS: StudioPreset[] = [
   {
@@ -128,4 +129,5 @@ export const INITIAL_PARAMS: StudioParams = {
   ...PRESETS[0].params,
   trimStart: 0,
   trimEnd: 0,
+  video: { ...DEFAULT_VIDEO_PARAMS },
 };

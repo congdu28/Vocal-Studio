@@ -2,18 +2,28 @@ import { File as ExpoFile, Paths } from 'expo-file-system';
 import {
   cancel,
   execute,
+  getDisplaySize,
   getFFmpegVersion,
+  getFrameRate,
   getMediaDuration,
   getMediaInformation,
   getVideoStream,
+  normalizePath,
   pickEncoder,
 } from 'munim-ffmpeg';
 import {
+  buildAtempoChain,
   buildDspSeparationFilters,
+  buildVideoFilterGraph,
   buildVisualizerFilterComplex,
   buildVocalFilterGraph,
   normalizeParams,
 } from '../dsp/filterChain';
+import { generateAssSubtitle } from '../dsp/assGenerator';
+import {
+  hasActiveVideoEdits,
+  resolveVideoOutputDimensions,
+} from '../constants/videoEdit';
 import {
   ExportQuality,
   OutputFormat,
@@ -25,6 +35,7 @@ import {
   SelectedMedia,
   SeparateResponse,
   StudioParams,
+  VideoFramePreviewResponse,
   VisualizerStyle,
 } from '../types/studio';
 
@@ -183,18 +194,48 @@ async function runFFmpeg(
   }
 }
 
+function resolveEffectiveVideoSize(
+  targetDims: { width: number; height: number } | null,
+  needsScale: boolean,
+  scaleBound: number,
+  sourceW: number,
+  sourceH: number
+): { width: number; height: number } {
+  const even = (n: number) => Math.max(2, Math.floor(n / 2) * 2);
+  if (targetDims && targetDims.width > 0 && targetDims.height > 0) {
+    return { width: even(targetDims.width), height: even(targetDims.height) };
+  }
+  const w = Math.max(2, sourceW || 1280);
+  const h = Math.max(2, sourceH || 720);
+  if (needsScale && scaleBound > 0) {
+    const maxDim = Math.max(w, h);
+    if (maxDim > scaleBound) {
+      const s = scaleBound / maxDim;
+      return { width: even(w * s), height: even(h * s) };
+    }
+  }
+  return { width: even(w), height: even(h) };
+}
+
 async function probePath(pathOrUri: string): Promise<ProbeInfo> {
   const info = await getMediaInformation(pathOrUri);
   const videoStream = getVideoStream(info);
   const audioStream = info.streams?.find((s) => s.codec_type === 'audio');
   const duration = getMediaDuration(info) ?? 0;
+  const displaySize = videoStream ? getDisplaySize(videoStream) : undefined;
+  const rawFps = videoStream ? getFrameRate(videoStream) : undefined;
+  const fps =
+    rawFps && Number.isFinite(rawFps) && rawFps >= 5 && rawFps <= 120
+      ? Math.max(24, Math.min(60, Math.round(rawFps)))
+      : 30;
 
   return {
     duration: Number.isFinite(duration) ? Number(duration.toFixed(2)) : 0,
     hasVideo: Boolean(videoStream),
     hasAudio: Boolean(audioStream),
-    width: Number(videoStream?.width || 0),
-    height: Number(videoStream?.height || 0),
+    width: Number(displaySize?.width || videoStream?.width || 0),
+    height: Number(displaySize?.height || videoStream?.height || 0),
+    fps,
     audioCodec: audioStream?.codec_name || null,
     videoCodec: videoStream?.codec_name || null,
   };
@@ -530,16 +571,20 @@ export async function localRender(options: {
 
   const hasTrim =
     params.trimStart > 0 || (params.trimEnd > 0 && params.trimEnd < (probe.duration || Infinity));
+  const videoHasEdits = hasActiveVideoEdits(params.video);
+  const speed = params.video.speed;
   const trimStart = params.trimStart;
   const trimDuration = params.trimEnd > params.trimStart ? params.trimEnd - params.trimStart : 0;
-  const expectedDuration =
+  const baseDuration =
     trimDuration > 0 ? trimDuration : Math.max(1, (probe.duration || 15) - trimStart);
+  const expectedDuration = Math.max(0.5, baseDuration / speed);
 
   const mp4CopySafeCodecs = ['h264', 'hevc', 'mpeg4'];
   const isCopySafe = mp4CopySafeCodecs.includes((probe.videoCodec || '').toLowerCase());
   const canCopyVideo =
     canOutputVideo &&
     !hasTrim &&
+    !videoHasEdits &&
     isCopySafe &&
     quality !== 'compact' &&
     (quality === 'master' || maxDim <= 1920);
@@ -549,6 +594,13 @@ export async function localRender(options: {
     ((quality === 'compact' && maxDim > 1280) ||
       ((quality === 'standard' || quality === 'high') && maxDim > 1920));
   const scaleBound = quality === 'compact' ? 1280 : 1920;
+  const targetDims = resolveVideoOutputDimensions(
+    params.video.aspectRatio,
+    quality,
+    probe.width,
+    probe.height,
+    false
+  );
 
   const id = makeId();
   const filename = `vocal_studio_${params.presetId}_${id}.${finalFormat}`;
@@ -582,6 +634,44 @@ export async function localRender(options: {
       const separateAudioInput = effectiveVocalUri !== options.media.uri;
       let audioOnlySource: ExpoFile | null = null;
       let videoStart = mainStart;
+
+      let assFilePath: string | null = null;
+      if (!canCopyVideo && params.video.textLayers.length > 0) {
+        const effSize = resolveEffectiveVideoSize(
+          targetDims,
+          needsScale,
+          scaleBound,
+          probe.width,
+          probe.height
+        );
+        const assContent = generateAssSubtitle(params.video.textLayers, {
+          width: effSize.width,
+          height: effSize.height,
+          durationSec: probe.duration || 0,
+          trimStart: hasTrim ? trimStart : 0,
+          trimEnd: params.trimEnd,
+          speed: params.video.speed,
+        });
+        if (assContent) {
+          const assFile = makeCacheFile(`text_${id}.ass`);
+          safeDeleteFile(assFile);
+          await assFile.write(assContent);
+          tempFiles.push(assFile);
+          assFilePath = normalizePath(assFile.uri);
+        }
+      }
+
+      const videoGraph = canCopyVideo
+        ? { filterGraph: null, outputLabel: '0:v:0', hasEdits: false }
+        : buildVideoFilterGraph(params.video, {
+            inputLabel: '0:v:0',
+            outputLabel: 'vid_out',
+            targetWidth: targetDims ? targetDims.width : null,
+            targetHeight: targetDims ? targetDims.height : null,
+            maxScaleBound: !targetDims && needsScale ? scaleBound : null,
+            sourceFps: probe.fps || 30,
+            assFilePath,
+          });
 
       if (separateAudioInput) {
         audioOnlySource = makeCacheFile(`mixed_${id}.wav`);
@@ -626,7 +716,19 @@ export async function localRender(options: {
         args.push('-i', options.media.uri);
 
         if (audioOnlySource) {
-          args.push('-i', audioOnlySource.uri, '-map', '0:v:0', '-map', '1:a:0');
+          args.push('-i', audioOnlySource.uri);
+          if (videoGraph.filterGraph) {
+            args.push(
+              '-filter_complex',
+              videoGraph.filterGraph,
+              '-map',
+              `[${videoGraph.outputLabel}]`,
+              '-map',
+              '1:a:0'
+            );
+          } else {
+            args.push('-map', '0:v:0', '-map', '1:a:0');
+          }
         } else {
           if (effectiveBeatUri) args.push('-i', effectiveBeatUri);
           const vf = buildVocalFilterGraph(params, {
@@ -635,25 +737,21 @@ export async function localRender(options: {
             trimStart: hasTrim ? trimStart : 0,
             trimDuration: hasTrim && trimDuration > 0 ? trimDuration : 0,
           });
-          args.push('-filter_complex', vf.filterComplex, '-map', '0:v:0', '-map', `[${vf.outputLabel}]`);
+          const combinedGraph = videoGraph.filterGraph
+            ? `${vf.filterComplex};${videoGraph.filterGraph}`
+            : vf.filterComplex;
+          const videoMap = videoGraph.filterGraph ? `[${videoGraph.outputLabel}]` : '0:v:0';
+          args.push('-filter_complex', combinedGraph, '-map', videoMap, '-map', `[${vf.outputLabel}]`);
         }
 
         if (!encoder) {
           args.push('-c:v', 'copy');
+        } else if (encoder === 'h264_mediacodec') {
+          args.push('-c:v', 'h264_mediacodec', '-pix_fmt', 'nv12', '-b:v', videoBitrate);
+        } else if (encoder === 'libopenh264') {
+          args.push('-c:v', 'libopenh264', '-pix_fmt', 'yuv420p', '-b:v', videoBitrate);
         } else {
-          if (needsScale) {
-            args.push(
-              '-vf',
-              `scale=w='if(gt(iw,ih),min(${scaleBound},iw),-2)':h='if(gt(iw,ih),-2,min(${scaleBound},ih))'`
-            );
-          }
-          if (encoder === 'h264_mediacodec') {
-            args.push('-c:v', 'h264_mediacodec', '-pix_fmt', 'nv12', '-b:v', videoBitrate);
-          } else if (encoder === 'libopenh264') {
-            args.push('-c:v', 'libopenh264', '-pix_fmt', 'yuv420p', '-b:v', videoBitrate);
-          } else {
-            args.push('-c:v', encoder, '-pix_fmt', 'yuv420p', '-q:v', quality === 'compact' ? '7' : '4');
-          }
+          args.push('-c:v', encoder, '-pix_fmt', 'yuv420p', '-q:v', quality === 'compact' ? '7' : '4');
         }
 
         args.push(
@@ -748,7 +846,7 @@ export async function localRender(options: {
 }
 
 /**
- * Tạo Video Sóng Âm dọc 9:16 (720x1280 MP4) trực tiếp trên điện thoại bằng FFmpeg cục bộ.
+ * Tạo Video Sóng Âm đa tỉ lệ (9:16, 16:9, 1:1, 4:5, 3:4) trực tiếp trên điện thoại bằng FFmpeg cục bộ.
  */
 export async function localRenderVisualizer(options: {
   media: SelectedMedia;
@@ -767,22 +865,31 @@ export async function localRenderVisualizer(options: {
   }
 
   const quality: ExportQuality = options.quality || 'standard';
+  const params = normalizeParams(options.params);
+  const effRatio = params.video.aspectRatio === 'original' ? '9:16' : params.video.aspectRatio;
+  const vizDims = resolveVideoOutputDimensions(
+    effRatio,
+    quality,
+    0,
+    0,
+    true
+  ) || { width: 720, height: 1280 };
   const vizSpec =
     quality === 'compact'
-      ? { width: 720, height: 1280, fps: 24, vBitrate: '2M', aBitrate: '128k', ar: '44100' }
+      ? { width: vizDims.width, height: vizDims.height, fps: 24, vBitrate: '2M', aBitrate: '128k', ar: '44100' }
       : quality === 'high'
-        ? { width: 1080, height: 1920, fps: 30, vBitrate: '6M', aBitrate: '256k', ar: '44100' }
+        ? { width: vizDims.width, height: vizDims.height, fps: 30, vBitrate: '6M', aBitrate: '256k', ar: '44100' }
         : quality === 'master'
-          ? { width: 1080, height: 1920, fps: 30, vBitrate: '10M', aBitrate: '320k', ar: '48000' }
-          : { width: 720, height: 1280, fps: 25, vBitrate: '3500k', aBitrate: '192k', ar: '44100' };
+          ? { width: vizDims.width, height: vizDims.height, fps: 30, vBitrate: '10M', aBitrate: '320k', ar: '48000' }
+          : { width: vizDims.width, height: vizDims.height, fps: 25, vBitrate: '3500k', aBitrate: '192k', ar: '44100' };
 
-  const params = normalizeParams(options.params);
   const hasTrim =
     params.trimStart > 0 || (params.trimEnd > 0 && params.trimEnd < (probe.duration || Infinity));
   const trimStart = params.trimStart;
   const trimDuration = params.trimEnd > params.trimStart ? params.trimEnd - params.trimStart : 0;
-  const expectedDuration =
+  const baseDuration =
     trimDuration > 0 ? trimDuration : Math.max(1, (probe.duration || 15) - trimStart);
+  const expectedDuration = Math.max(0.5, baseDuration / params.video.speed);
 
   const id = makeId();
   const tempWav = makeCacheFile(`viz_audio_${id}.wav`);
@@ -842,6 +949,25 @@ export async function localRenderVisualizer(options: {
       cancelState,
     });
 
+    let assFilePath: string | null = null;
+    if (params.video.textLayers.length > 0) {
+      const assContent = generateAssSubtitle(params.video.textLayers, {
+        width: vizSpec.width,
+        height: vizSpec.height,
+        durationSec: probe.duration || 0,
+        trimStart: hasTrim ? trimStart : 0,
+        trimEnd: params.trimEnd,
+        speed: params.video.speed,
+      });
+      if (assContent) {
+        const assFile = makeCacheFile(`text_viz_${id}.ass`);
+        safeDeleteFile(assFile);
+        await assFile.write(assContent);
+        tempFiles.push(assFile);
+        assFilePath = normalizePath(assFile.uri);
+      }
+    }
+
     const hasBgImage = Boolean(options.bgImage?.uri);
     const viz = buildVisualizerFilterComplex({
       hasBgImage,
@@ -849,6 +975,7 @@ export async function localRenderVisualizer(options: {
       width: vizSpec.width,
       height: vizSpec.height,
       fps: vizSpec.fps,
+      assFilePath,
     });
 
     const buildVizArgs = (encoder: string) => {
@@ -892,7 +1019,7 @@ export async function localRenderVisualizer(options: {
     const vizOpts: RunFFmpegOptions = {
       expectedDurationSec: expectedDuration,
       fractionRange: [0.35, 1],
-      stage: 'Đang dựng Video Sóng Âm 9:16...',
+      stage: `Đang dựng Video Sóng Âm ${effRatio}...`,
       onProgress: options.onProgress,
       cancelState,
     };
@@ -937,14 +1064,24 @@ export interface PrepareRealtimeAudioResult {
   beatAudioUri: string | null;
 }
 
+function buildDurationPreservingPitchFilter(ratio: number): string | null {
+  if (!Number.isFinite(ratio) || Math.abs(ratio - 1) < 0.002) return null;
+  const targetRate = Math.round(44100 * ratio);
+  const tempoChain = buildAtempoChain(1 / ratio);
+  const parts = [`asetrate=${targetRate}`, 'aresample=44100', ...tempoChain];
+  return parts.join(',');
+}
+
 /**
- * Tách nhanh toàn bộ audio gốc sang MP3 nhẹ (tùy chọn Pitch/Tone hoặc Tách giọng loa)
+ * Tách nhanh toàn bộ audio gốc sang MP3 nhẹ (tùy chọn Pitch/Tone, Speed bù cao độ, hoặc Tách giọng)
  * để nạp vào bộ xử lý Realtime Web Audio — KHÔNG giới hạn 15 giây!
  */
 export async function localPrepareRealtimeAudio(options: {
   media: SelectedMedia;
   pitchSemitones?: number;
   isolateVocal?: boolean;
+  speed?: number;
+  preservePitch?: boolean;
   onProgress?: (p: ProcessingProgress) => void;
   onCancelReady?: (cancelFn: () => void) => void;
 }): Promise<PrepareRealtimeAudioResult> {
@@ -960,15 +1097,16 @@ export async function localPrepareRealtimeAudio(options: {
   const bitrate = dur <= 360 ? '128k' : dur <= 600 ? '96k' : '64k';
 
   const pitch = Number(options.pitchSemitones) || 0;
-  const hasPitch = Math.abs(pitch) >= 0.05;
-  const pitchFilter = hasPitch
-    ? (() => {
-        const ratio = Math.pow(2, pitch / 12);
-        const invTempo = 1 / ratio;
-        const targetRate = Math.round(44100 * ratio);
-        return `asetrate=${targetRate},aresample=44100,atempo=${invTempo.toFixed(5)}`;
-      })()
+  const speed = Math.max(0.5, Math.min(2, Number(options.speed) || 1));
+  const shouldCompensateSpeed = options.preservePitch !== false && Math.abs(speed - 1) >= 0.01;
+  const compRatio = shouldCompensateSpeed
+    ? Math.pow(2, pitch / 12) / speed
+    : Math.pow(2, pitch / 12);
+  const pitchFilter = buildDurationPreservingPitchFilter(compRatio);
+  const beatCompFilter = shouldCompensateSpeed
+    ? buildDurationPreservingPitchFilter(1 / speed)
     : null;
+  const hasPitchOrSpeed = Boolean(pitchFilter);
 
   const id = makeId();
   const vocalFile = makeCacheFile(`rt_vocal_${id}.mp3`);
@@ -1005,38 +1143,33 @@ export async function localPrepareRealtimeAudio(options: {
       await runFFmpeg(vocalArgs, 'chuẩn bị vocal realtime', {
         expectedDurationSec: dur,
         fractionRange: [0.72, 0.88],
-        stage: hasPitch ? 'Đang đổi tone & tối ưu vocal...' : 'Đang nạp vocal realtime...',
+        stage: hasPitchOrSpeed ? 'Đang tối ưu cao độ & tốc độ vocal...' : 'Đang nạp vocal realtime...',
         onProgress: options.onProgress,
         cancelState,
       });
 
       beatFile = makeCacheFile(`rt_beat_${id}.mp3`);
       safeDeleteFile(beatFile);
-      await runFFmpeg(
-        [
-          '-y',
-          '-i',
-          sepBeat.uri,
-          '-vn',
-          '-c:a',
-          'libmp3lame',
-          '-b:a',
-          bitrate,
-          '-ar',
-          sampleRate,
-          '-ac',
-          '2',
-          beatFile.uri,
-        ],
-        'chuẩn bị beat realtime',
-        {
-          expectedDurationSec: dur,
-          fractionRange: [0.88, 1],
-          stage: 'Đang nạp nhạc nền realtime...',
-          onProgress: options.onProgress,
-          cancelState,
-        }
+      const beatArgs = ['-y', '-i', sepBeat.uri, '-vn'];
+      if (beatCompFilter) beatArgs.push('-af', beatCompFilter);
+      beatArgs.push(
+        '-c:a',
+        'libmp3lame',
+        '-b:a',
+        bitrate,
+        '-ar',
+        sampleRate,
+        '-ac',
+        '2',
+        beatFile.uri
       );
+      await runFFmpeg(beatArgs, 'chuẩn bị beat realtime', {
+        expectedDurationSec: dur,
+        fractionRange: [0.88, 1],
+        stage: 'Đang nạp nhạc nền realtime...',
+        onProgress: options.onProgress,
+        cancelState,
+      });
     } else {
       const args = ['-y', '-i', options.media.uri, '-vn'];
       if (pitchFilter) args.push('-af', pitchFilter);
@@ -1054,7 +1187,11 @@ export async function localPrepareRealtimeAudio(options: {
       await runFFmpeg(args, 'chuẩn bị âm thanh realtime', {
         expectedDurationSec: dur,
         fractionRange: [0, 1],
-        stage: hasPitch ? 'Đang đổi tone toàn bài...' : 'Đang tách âm thanh để nghe realtime...',
+        stage: shouldCompensateSpeed
+          ? 'Đang tối ưu giữ cao độ theo tốc độ...'
+          : hasPitchOrSpeed
+            ? 'Đang đổi tone toàn bài...'
+            : 'Đang tách âm thanh để nghe realtime...',
         onProgress: options.onProgress,
         cancelState,
       });
@@ -1077,7 +1214,10 @@ export async function localPrepareRealtimeAudio(options: {
 /**
  * Chuyển mọi định dạng file Beat (.flac, .ogg, .wma, .amr...) sang MP3 chuẩn để Web Audio giải mã tức thì.
  */
-export async function localPrepareBeatAudio(beat: SelectedMedia): Promise<string> {
+export async function localPrepareBeatAudio(
+  beat: SelectedMedia,
+  options?: { speed?: number; preservePitch?: boolean }
+): Promise<string> {
   const probe = await probePath(beat.uri);
   if (!probe.hasAudio) {
     throw new Error('File Beat không có kênh âm thanh hợp lệ.');
@@ -1087,9 +1227,123 @@ export async function localPrepareBeatAudio(beat: SelectedMedia): Promise<string
   const bitrate = dur <= 360 ? '128k' : '96k';
   const beatFile = makeCacheFile(`rt_beat_${makeId()}.mp3`);
   safeDeleteFile(beatFile);
-  await runFFmpeg(
-    ['-y', '-i', beat.uri, '-vn', '-c:a', 'libmp3lame', '-b:a', bitrate, '-ar', sampleRate, '-ac', '2', beatFile.uri],
-    'nạp beat karaoke'
+
+  const s = Math.max(0.5, Math.min(2, Number(options?.speed) || 1));
+  const compFilter =
+    options?.preservePitch !== false && Math.abs(s - 1) >= 0.01
+      ? buildDurationPreservingPitchFilter(1 / s)
+      : null;
+
+  const args = ['-y', '-i', beat.uri, '-vn'];
+  if (compFilter) args.push('-af', compFilter);
+  args.push(
+    '-c:a',
+    'libmp3lame',
+    '-b:a',
+    bitrate,
+    '-ar',
+    sampleRate,
+    '-ac',
+    '2',
+    beatFile.uri
   );
+  await runFFmpeg(args, 'nạp beat karaoke');
   return beatFile.uri;
+}
+
+/**
+ * Kết xuất nhanh 1 khung hình JPEG chuẩn màu & tỉ lệ FFmpeg ngay trên thiết bị.
+ */
+export async function localPreviewFrame(options: {
+  media: SelectedMedia;
+  params: StudioParams;
+  timeSec: number;
+}): Promise<VideoFramePreviewResponse> {
+  const probe = await probePath(options.media.uri);
+  if (!probe.hasVideo) {
+    throw new Error('Tệp này không có hình ảnh để xem khung hình mẫu.');
+  }
+
+  const params = normalizeParams(options.params);
+  const maxDur = Math.max(0, (probe.duration || 0) - 0.1);
+  const seekTime = Math.max(0, Math.min(Number(options.timeSec) || 0, maxDur));
+
+  const even = (n: number) => Math.max(64, Math.round(n / 2) * 2);
+  let targetWidth: number | null = null;
+  let targetHeight: number | null = null;
+  let maxScaleBound: number | null = null;
+
+  if (params.video.aspectRatio !== 'original') {
+    const fullDims = resolveVideoOutputDimensions(
+      params.video.aspectRatio,
+      'compact',
+      probe.width,
+      probe.height,
+      false
+    );
+    if (fullDims) {
+      const scale = Math.min(1, 540 / Math.max(fullDims.width, fullDims.height));
+      targetWidth = even(fullDims.width * scale);
+      targetHeight = even(fullDims.height * scale);
+    }
+  } else {
+    maxScaleBound = 540;
+  }
+
+  const effSize = resolveEffectiveVideoSize(
+    targetWidth && targetHeight ? { width: targetWidth, height: targetHeight } : null,
+    Boolean(maxScaleBound),
+    maxScaleBound || 540,
+    probe.width,
+    probe.height
+  );
+
+  let assFile: ExpoFile | null = null;
+  let assFilePath: string | null = null;
+  if (params.video.textLayers.length > 0) {
+    const assContent = generateAssSubtitle(params.video.textLayers, {
+      width: effSize.width,
+      height: effSize.height,
+      durationSec: probe.duration || 0,
+      forFramePreview: true,
+      previewTimeSec: seekTime,
+    });
+    if (assContent) {
+      assFile = makeCacheFile(`text_frame_${makeId()}.ass`);
+      safeDeleteFile(assFile);
+      await assFile.write(assContent);
+      assFilePath = normalizePath(assFile.uri);
+    }
+  }
+
+  const videoGraph = buildVideoFilterGraph(params.video, {
+    inputLabel: '0:v:0',
+    outputLabel: 'vid_out',
+    targetWidth,
+    targetHeight,
+    maxScaleBound,
+    sourceFps: probe.fps || 30,
+    forFramePreview: true,
+    assFilePath,
+  });
+
+  const outFile = makeCacheFile(`vframe_${makeId()}.jpg`);
+  safeDeleteFile(outFile);
+
+  const args = ['-y', '-ss', seekTime.toFixed(2), '-i', options.media.uri];
+  if (videoGraph.filterGraph) {
+    args.push('-filter_complex', videoGraph.filterGraph, '-map', `[${videoGraph.outputLabel}]`);
+  }
+  args.push('-frames:v', '1', '-q:v', '3', outFile.uri);
+
+  try {
+    await runFFmpeg(args, 'xem màu thật FFmpeg');
+  } finally {
+    safeDeleteFile(assFile);
+  }
+  return {
+    uri: outFile.uri,
+    width: effSize.width,
+    height: effSize.height,
+  };
 }

@@ -15,6 +15,7 @@ const {
   renderFull,
   renderVisualizer,
   prepareRealtimeAudio,
+  renderPreviewFrame,
   getTempFilePath,
   safeUnlink,
 } = require('../services/processor');
@@ -255,10 +256,17 @@ router.post('/prepare-audio', upload.single('media'), async (req, res) => {
   try {
     const pitchSemitones = Number(req.body?.pitchSemitones) || 0;
     const isolateVocal = req.body?.isolateVocal === 'true' || req.body?.isolateVocal === true;
+    const speed = Number(req.body?.speed) || 1;
+    const preservePitch =
+      req.body?.preservePitch === undefined
+        ? true
+        : req.body?.preservePitch === 'true' || req.body?.preservePitch === true;
     const result = await prepareRealtimeAudio({
       inputPath: mediaFile.path,
       pitchSemitones,
       isolateVocal,
+      speed,
+      preservePitch,
     });
     return res.json({
       probe: result.probe,
@@ -268,6 +276,31 @@ router.post('/prepare-audio', upload.single('media'), async (req, res) => {
   } catch (err) {
     console.error('[/api/prepare-audio error]', err);
     return res.status(500).json({ error: err.message || 'Không chuẩn bị được âm thanh realtime.' });
+  } finally {
+    safeUnlink(mediaFile.path);
+  }
+});
+
+router.post('/preview-frame', upload.single('media'), async (req, res) => {
+  const mediaFile = req.file;
+  if (!mediaFile) {
+    return res.status(400).json({ error: 'Vui lòng gửi kèm file video.' });
+  }
+  try {
+    const timeSec = Number(req.body?.timeSec) || 0;
+    const result = await renderPreviewFrame({
+      inputPath: mediaFile.path,
+      params: req.body?.params,
+      timeSec,
+    });
+    return res.json({
+      frameUrl: `/api/files/${result.filename}`,
+      width: result.width,
+      height: result.height,
+    });
+  } catch (err) {
+    console.error('[/api/preview-frame error]', err);
+    return res.status(500).json({ error: err.message || 'Không tạo được khung hình xem trước.' });
   } finally {
     safeUnlink(mediaFile.path);
   }
@@ -288,6 +321,8 @@ router.get('/files/:filename', (req, res) => {
     '.mp3': 'audio/mpeg',
     '.wav': 'audio/wav',
     '.m4a': 'audio/mp4',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
   };
   const contentType = mimeMap[ext] || 'application/octet-stream';
 

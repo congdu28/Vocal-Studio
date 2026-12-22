@@ -88,6 +88,7 @@ export const RealtimeAudioHost = forwardRef<RealtimeAudioHandle, RealtimeAudioHo
       setParams: (params) => getRuntime().setParams(params),
       setMonitorMode: (mode) => getRuntime().setMonitorMode(mode),
       setTrim: (startSec, endSec) => getRuntime().setTrim(startSec, endSec),
+      setPlaybackRate: (rate) => getRuntime().setPlaybackRate(rate),
     }));
 
     return null;

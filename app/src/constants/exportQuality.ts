@@ -1,4 +1,5 @@
-import { ExportQuality, OutputFormat } from '../types/studio';
+import { ExportQuality, OutputFormat, VideoAspectRatio } from '../types/studio';
+import { resolveVideoOutputDimensions } from './videoEdit';
 
 export interface ExportQualityOption {
   id: ExportQuality;
@@ -15,6 +16,11 @@ export const EXPORT_QUALITY_OPTIONS: ExportQualityOption[] = [
 export interface ExportQualitySummary {
   specText: string;
   estimatedBytes: number | null;
+}
+
+export interface ExportQualitySummaryOptions {
+  aspectRatio?: VideoAspectRatio;
+  speed?: number;
 }
 
 const BITRATE_BPS: Record<OutputFormat, Record<ExportQuality, number>> = {
@@ -42,6 +48,27 @@ const BITRATE_BPS: Record<OutputFormat, Record<ExportQuality, number>> = {
     high: 44_100 * 2 * 3 * 8,     // 24-bit 44.1 kHz stereo
     master: 48_000 * 2 * 3 * 8,   // 24-bit 48 kHz stereo
   },
+};
+
+const AUDIO_BITRATE_LABELS: Record<ExportQuality, string> = {
+  compact: '128k',
+  standard: '192k',
+  high: '256k',
+  master: '320k',
+};
+
+const MP4_VIDEO_BITRATE_LABELS: Record<ExportQuality, string> = {
+  compact: '2.5 Mbps',
+  standard: '5 Mbps',
+  high: '8 Mbps',
+  master: '12 Mbps',
+};
+
+const VIZ_FPS: Record<ExportQuality, number> = {
+  compact: 24,
+  standard: 25,
+  high: 30,
+  master: 30,
 };
 
 const SPEC_LABELS: Record<OutputFormat, Record<ExportQuality, string>> = {
@@ -74,10 +101,30 @@ const SPEC_LABELS: Record<OutputFormat, Record<ExportQuality, string>> = {
 export function getExportQualitySummary(
   format: OutputFormat,
   quality: ExportQuality,
-  durationSec = 0
+  durationSec = 0,
+  options: ExportQualitySummaryOptions = {}
 ): ExportQualitySummary {
-  const specText = SPEC_LABELS[format][quality];
+  const safeSpeed = Math.max(0.5, Math.min(2, Number(options.speed) || 1));
+  const effectiveDuration = durationSec > 0 ? durationSec / safeSpeed : 0;
+  let specText = SPEC_LABELS[format][quality];
+
+  if (format === 'mp4' && options.aspectRatio && options.aspectRatio !== 'original') {
+    const dims = resolveVideoOutputDimensions(options.aspectRatio, quality, 0, 0, false);
+    if (dims) {
+      specText = `${options.aspectRatio} · ${dims.width}×${dims.height} · ${MP4_VIDEO_BITRATE_LABELS[quality]} · AAC ${AUDIO_BITRATE_LABELS[quality]}`;
+    }
+  } else if (format === 'visualizer') {
+    const effRatio =
+      options.aspectRatio && options.aspectRatio !== 'original' ? options.aspectRatio : '9:16';
+    const dims = resolveVideoOutputDimensions(effRatio, quality, 0, 0, true);
+    if (dims) {
+      specText = `${effRatio} · ${dims.width}×${dims.height} · ${VIZ_FPS[quality]}fps · AAC ${AUDIO_BITRATE_LABELS[quality]}`;
+    }
+  }
+
   const estimatedBytes =
-    durationSec > 0 ? Math.round((BITRATE_BPS[format][quality] / 8) * durationSec) : null;
+    effectiveDuration > 0
+      ? Math.round((BITRATE_BPS[format][quality] / 8) * effectiveDuration)
+      : null;
   return { specText, estimatedBytes };
 }

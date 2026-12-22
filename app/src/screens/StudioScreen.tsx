@@ -12,6 +12,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useVideoPlayer } from 'expo-video';
 import { COLORS, RADIUS, SQUIRCLE, TOUCH, TYPE } from '../constants/theme';
 import { INITIAL_PARAMS, PRESETS } from '../constants/presets';
+import { createDefaultTextLayer, DEFAULT_VIDEO_PARAMS } from '../constants/videoEdit';
 import { APP_VERSION } from '../constants/version';
 import { pickAnyMediaFile, pickImageFromGallery, pickVideoFromGallery } from '../utils/media';
 import {
@@ -26,6 +27,10 @@ import {
   StudioParams,
   StudioPreset,
   StudioTab,
+  VideoAspectRatio,
+  VideoEditParams,
+  VideoFitMode,
+  VideoTextLayer,
   VisualizerStyle,
 } from '../types/studio';
 import {
@@ -39,6 +44,7 @@ import {
   requestPrepareBeatAudio,
   requestPrepareRealtimeAudio,
   requestRender,
+  requestVideoFramePreview,
   requestVisualizer,
   saveEngineMode,
   saveServerUrl,
@@ -128,6 +134,10 @@ export function StudioScreen() {
   const [peakR, setPeakR] = useState(0);
 
   const [videoError, setVideoError] = useState(false);
+  const [sourceAspectRatio, setSourceAspectRatio] = useState<number | null>(null);
+  const [framePreviewUri, setFramePreviewUri] = useState<string | null>(null);
+  const [framePreviewLoading, setFramePreviewLoading] = useState(false);
+  const [selectedTextLayerId, setSelectedTextLayerId] = useState<string | null>(null);
 
   const [renderLoading, setRenderLoading] = useState(false);
   const [renderProgress, setRenderProgress] = useState<ProcessingProgress | null>(null);
@@ -216,16 +226,41 @@ export function StudioScreen() {
     setPeakR(0);
   };
 
-  // Helper: prepare full-length realtime audio (only re-runs FFmpeg when media / pitch / isolateVocal changes!)
+  const syncPlaybackRate = (rate: number) => {
+    const safeRate = Math.max(0.5, Math.min(2, Number(rate) || 1));
+    audioEngineRef.current?.setPlaybackRate(safeRate);
+    try {
+      if (videoPlayerRef.current) {
+        videoPlayerRef.current.playbackRate = safeRate;
+      }
+    } catch {
+      // ignore player rate edge cases
+    }
+  };
+
+  useEffect(() => {
+    syncPlaybackRate(params.video.speed);
+  }, [params.video.speed, videoPlayer]);
+
+  // Helper: prepare full-length realtime audio (only re-runs FFmpeg when media / pitch / isolateVocal / speed-compensation changes!)
   const prepareAndLoadVocal = async (
     targetMedia: SelectedMedia,
-    opts: { pitchSemitones: number; isolateVocal: boolean; preservePosition?: boolean; label?: string }
+    opts: {
+      pitchSemitones: number;
+      isolateVocal: boolean;
+      speed?: number;
+      preservePitch?: boolean;
+      preservePosition?: boolean;
+      label?: string;
+    }
   ) => {
     const seq = ++prepSeqRef.current;
     rtCancelRef.current?.();
     rtCancelRef.current = null;
 
-    const bakeKey = `${targetMedia.uri}|p=${opts.pitchSemitones.toFixed(1)}|iso=${opts.isolateVocal ? 1 : 0}|m=${engineMode}`;
+    const effSpeed = Math.max(0.5, Math.min(2, opts.speed ?? paramsRef.current.video.speed));
+    const effPreserve = opts.preservePitch ?? paramsRef.current.video.preservePitch;
+    const bakeKey = `${targetMedia.uri}|p=${opts.pitchSemitones.toFixed(1)}|iso=${opts.isolateVocal ? 1 : 0}|sp=${effPreserve ? effSpeed.toFixed(2) : '1.00'}|m=${engineMode}`;
     if (bakeKey === loadedBakeKeyRef.current && opts.preservePosition) {
       return;
     }
@@ -242,6 +277,8 @@ export function StudioScreen() {
         media: targetMedia,
         pitchSemitones: opts.pitchSemitones,
         isolateVocal: opts.isolateVocal,
+        speed: effSpeed,
+        preservePitch: effPreserve,
         onProgress: (p) => {
           if (prepSeqRef.current === seq) setRtProgress(p);
         },
@@ -255,8 +292,12 @@ export function StudioScreen() {
       const actualIsVideo = Boolean(res.probe.hasVideo);
       if (actualIsVideo) {
         setOutputFormat((prev) => (prev === 'visualizer' ? prev : 'mp4'));
+        if (res.probe.width > 0 && res.probe.height > 0) {
+          setSourceAspectRatio(res.probe.width / res.probe.height);
+        }
       } else {
         setOutputFormat((prev) => (prev === 'mp4' ? 'mp3' : prev));
+        setSourceAspectRatio(null);
       }
       if (res.probe.duration > 0) {
         setDurationSec(res.probe.duration);
@@ -274,6 +315,7 @@ export function StudioScreen() {
       audioEngineRef.current?.setParams(paramsRef.current);
       audioEngineRef.current?.setMonitorMode(monitorMode);
       audioEngineRef.current?.setTrim(paramsRef.current.trimStart, paramsRef.current.trimEnd);
+      syncPlaybackRate(paramsRef.current.video.speed);
 
       await audioEngineRef.current?.loadVocalFromFile(res.vocalAudioUri, {
         preservePosition: Boolean(opts.preservePosition),
@@ -301,6 +343,9 @@ export function StudioScreen() {
 
   // Load new media into full-length Realtime Studio automatically on pick!
   useEffect(() => {
+    setFramePreviewUri(null);
+    setSourceAspectRatio(null);
+    setSelectedTextLayerId(null);
     if (!media) {
       prepSeqRef.current += 1;
       rtCancelRef.current?.();
@@ -328,20 +373,30 @@ export function StudioScreen() {
     setDurationSec(media.durationSec || 0);
     setTrimStartText('0');
     setTrimEndText('0');
-    setParams((prev) => ({ ...prev, trimStart: 0, trimEnd: 0 }));
+    const resetNext: StudioParams = {
+      ...paramsRef.current,
+      trimStart: 0,
+      trimEnd: 0,
+      video: { ...DEFAULT_VIDEO_PARAMS },
+    };
+    setParams(resetNext);
+    paramsRef.current = resetNext;
     setErrorMsg(null);
 
     if (engineMode === 'local' || serverOnline !== false) {
       void prepareAndLoadVocal(media, {
         pitchSemitones: paramsRef.current.pitchSemitones,
         isolateVocal: paramsRef.current.isolateVocal,
+        speed: resetNext.video.speed,
+        preservePitch: resetNext.video.preservePitch,
         preservePosition: false,
         label: media.isVideo ? 'Đang nạp video & âm thanh...' : 'Đang nạp bài hát...',
       });
     }
   }, [media?.uri, engineMode]);
 
-  // Load/clear karaoke beat into Realtime Engine
+  // Load/clear karaoke beat into Realtime Engine (re-bakes speed pitch compensation when needed)
+  const beatCompKey = params.video.preservePitch ? params.video.speed.toFixed(2) : '1.00';
   useEffect(() => {
     if (!beat) {
       if (!paramsRef.current.isolateVocal) {
@@ -352,7 +407,12 @@ export function StudioScreen() {
     let cancelled = false;
     (async () => {
       try {
-        const beatUri = await requestPrepareBeatAudio({ engineMode, beat });
+        const beatUri = await requestPrepareBeatAudio({
+          engineMode,
+          beat,
+          speed: paramsRef.current.video.speed,
+          preservePitch: paramsRef.current.video.preservePitch,
+        });
         if (!cancelled) {
           await audioEngineRef.current?.loadBeatFromFile(beatUri);
         }
@@ -365,7 +425,7 @@ export function StudioScreen() {
     return () => {
       cancelled = true;
     };
-  }, [beat?.uri, engineMode]);
+  }, [beat?.uri, engineMode, beatCompKey]);
 
   // Pause realtime playback when switching away from Studio tab or opening Export sheet
   useEffect(() => {
@@ -383,6 +443,7 @@ export function StudioScreen() {
     audioEngineRef.current?.setParams(paramsRef.current);
     audioEngineRef.current?.setMonitorMode(monitorMode);
     audioEngineRef.current?.setTrim(paramsRef.current.trimStart, paramsRef.current.trimEnd);
+    syncPlaybackRate(paramsRef.current.video.speed);
   };
 
   const handleAudioTick = (tick: RealtimeTickEvent) => {
@@ -426,6 +487,7 @@ export function StudioScreen() {
       pausePlayback();
       return;
     }
+    setFramePreviewUri(null);
 
     const total = durationSec || media.durationSec || 0;
     const tStart = paramsRef.current.trimStart || 0;
@@ -439,6 +501,7 @@ export function StudioScreen() {
       setCurrentTimeSec(startAt);
     }
 
+    syncPlaybackRate(paramsRef.current.video.speed);
     audioEngineRef.current?.play(startAt);
     if (media.isVideo && videoPlayerRef.current && !videoError) {
       try {
@@ -454,6 +517,7 @@ export function StudioScreen() {
   const handleSeekSec = (sec: number) => {
     const total = durationSec || media?.durationSec || 0;
     if (total <= 0) return;
+    setFramePreviewUri(null);
     const clamped = Math.max(0, Math.min(total, sec));
     setCurrentTimeSec(clamped);
     audioEngineRef.current?.seek(clamped);
@@ -486,30 +550,53 @@ export function StudioScreen() {
     paramsRef.current = next;
     audioEngineRef.current?.setParams(next);
     audioEngineRef.current?.setTrim(next.trimStart, next.trimEnd);
+    syncPlaybackRate(next.video.speed);
+  };
+
+  const maybeResyncAudioAfterHistory = (prevSnap: StudioParams, target: StudioParams) => {
+    if (!media) return;
+    const prevComp = prevSnap.video.preservePitch ? prevSnap.video.speed : 1;
+    const nextComp = target.video.preservePitch ? target.video.speed : 1;
+    if (
+      prevSnap.pitchSemitones !== target.pitchSemitones ||
+      prevSnap.isolateVocal !== target.isolateVocal ||
+      Math.abs(prevComp - nextComp) >= 0.01
+    ) {
+      void prepareAndLoadVocal(media, {
+        pitchSemitones: target.pitchSemitones,
+        isolateVocal: target.isolateVocal,
+        speed: target.video.speed,
+        preservePitch: target.video.preservePitch,
+        preservePosition: true,
+        label: 'Đang đồng bộ âm thanh...',
+      });
+    }
   };
 
   const handleUndo = () => {
-    setPastHistory((prev) => {
-      if (prev.length === 0) return prev;
-      const last = prev[prev.length - 1];
-      setFutureHistory((f) => [paramsRef.current, ...f.slice(0, MAX_HISTORY - 1)]);
-      applyAndSyncParams(last);
-      setTrimStartText(String(last.trimStart));
-      setTrimEndText(String(last.trimEnd));
-      return prev.slice(0, -1);
-    });
+    if (pastHistory.length === 0) return;
+    setFramePreviewUri(null);
+    const prevSnap = paramsRef.current;
+    const last = pastHistory[pastHistory.length - 1];
+    setPastHistory((prev) => prev.slice(0, -1));
+    setFutureHistory((f) => [prevSnap, ...f.slice(0, MAX_HISTORY - 1)]);
+    applyAndSyncParams(last);
+    setTrimStartText(String(last.trimStart));
+    setTrimEndText(String(last.trimEnd));
+    maybeResyncAudioAfterHistory(prevSnap, last);
   };
 
   const handleRedo = () => {
-    setFutureHistory((prev) => {
-      if (prev.length === 0) return prev;
-      const next = prev[0];
-      setPastHistory((p) => [...p.slice(-(MAX_HISTORY - 1)), paramsRef.current]);
-      applyAndSyncParams(next);
-      setTrimStartText(String(next.trimStart));
-      setTrimEndText(String(next.trimEnd));
-      return prev.slice(1);
-    });
+    if (futureHistory.length === 0) return;
+    setFramePreviewUri(null);
+    const prevSnap = paramsRef.current;
+    const next = futureHistory[0];
+    setFutureHistory((prev) => prev.slice(1));
+    setPastHistory((p) => [...p.slice(-(MAX_HISTORY - 1)), prevSnap]);
+    applyAndSyncParams(next);
+    setTrimStartText(String(next.trimStart));
+    setTrimEndText(String(next.trimEnd));
+    maybeResyncAudioAfterHistory(prevSnap, next);
   };
 
   const updateParam = <K extends keyof StudioParams>(
@@ -518,6 +605,33 @@ export function StudioScreen() {
     commitImmediately = false
   ) => {
     const next: StudioParams = { ...paramsRef.current, [key]: val };
+    if (commitImmediately) {
+      pushSnapshot(paramsRef.current);
+      pendingDragSnapshotRef.current = null;
+      applyAndSyncParams(next);
+      return;
+    }
+    if (!pendingDragSnapshotRef.current) {
+      pendingDragSnapshotRef.current = paramsRef.current;
+    }
+    applyAndSyncParams(next);
+  };
+
+  const updateVideoParam = <K extends keyof VideoEditParams>(
+    key: K,
+    val: VideoEditParams[K],
+    commitImmediately = false
+  ) => {
+    if (key !== 'speed' && key !== 'preservePitch') {
+      setFramePreviewUri(null);
+    }
+    const next: StudioParams = {
+      ...paramsRef.current,
+      video: {
+        ...paramsRef.current.video,
+        [key]: val,
+      },
+    };
     if (commitImmediately) {
       pushSnapshot(paramsRef.current);
       pendingDragSnapshotRef.current = null;
@@ -542,9 +656,187 @@ export function StudioScreen() {
     void prepareAndLoadVocal(media, {
       pitchSemitones: nextPitch,
       isolateVocal: paramsRef.current.isolateVocal,
+      speed: paramsRef.current.video.speed,
+      preservePitch: paramsRef.current.video.preservePitch,
       preservePosition: true,
       label: 'Đang đổi tone toàn bài...',
     });
+  };
+
+  const handleSpeedCommit = (nextSpeed: number) => {
+    const safeSpeed = Math.max(0.5, Math.min(2, Number(nextSpeed) || 1));
+    syncPlaybackRate(safeSpeed);
+    if (!media || !paramsRef.current.video.preservePitch) return;
+    void prepareAndLoadVocal(media, {
+      pitchSemitones: paramsRef.current.pitchSemitones,
+      isolateVocal: paramsRef.current.isolateVocal,
+      speed: safeSpeed,
+      preservePitch: true,
+      preservePosition: true,
+      label: 'Đang tối ưu giữ cao độ theo tốc độ...',
+    });
+  };
+
+  const handlePreservePitchToggle = (nextPreserve: boolean) => {
+    updateVideoParam('preservePitch', nextPreserve, true);
+    if (!media || Math.abs(paramsRef.current.video.speed - 1) < 0.01) return;
+    void prepareAndLoadVocal(media, {
+      pitchSemitones: paramsRef.current.pitchSemitones,
+      isolateVocal: paramsRef.current.isolateVocal,
+      speed: paramsRef.current.video.speed,
+      preservePitch: nextPreserve,
+      preservePosition: true,
+      label: nextPreserve
+        ? 'Đang bật giữ cao độ giọng...'
+        : 'Đang chuyển sang đổi tone theo tốc độ...',
+    });
+  };
+
+  const handleResetVideo = () => {
+    setFramePreviewUri(null);
+    setSelectedTextLayerId(null);
+    const prevSpeed = paramsRef.current.video.speed;
+    const prevPreserve = paramsRef.current.video.preservePitch;
+    pushSnapshot(paramsRef.current);
+    const next: StudioParams = {
+      ...paramsRef.current,
+      video: { ...DEFAULT_VIDEO_PARAMS },
+    };
+    applyAndSyncParams(next);
+    if (media && prevPreserve && Math.abs(prevSpeed - 1) >= 0.01) {
+      void prepareAndLoadVocal(media, {
+        pitchSemitones: paramsRef.current.pitchSemitones,
+        isolateVocal: paramsRef.current.isolateVocal,
+        speed: 1,
+        preservePitch: true,
+        preservePosition: true,
+        label: 'Đang khôi phục tốc độ gốc...',
+      });
+    }
+  };
+
+  const handleResetVideoColor = () => {
+    setFramePreviewUri(null);
+    pushSnapshot(paramsRef.current);
+    const next: StudioParams = {
+      ...paramsRef.current,
+      video: {
+        ...paramsRef.current.video,
+        filterPreset: 'none',
+        brightness: 0,
+        contrast: 0,
+        saturation: 0,
+        temperature: 0,
+        sharpen: 0,
+        vignette: 0,
+      },
+    };
+    applyAndSyncParams(next);
+  };
+
+  const handleAddTextLayer = () => {
+    const existing = paramsRef.current.video.textLayers || [];
+    if (existing.length >= 12) return;
+    setFramePreviewUri(null);
+    const startSec = Math.max(0, Number(currentTimeRef.current.toFixed(1)));
+    const newLayer = createDefaultTextLayer(existing.length, startSec);
+    pushSnapshot(paramsRef.current);
+    pendingDragSnapshotRef.current = null;
+    const next: StudioParams = {
+      ...paramsRef.current,
+      video: {
+        ...paramsRef.current.video,
+        textLayers: [...existing, newLayer],
+      },
+    };
+    applyAndSyncParams(next);
+    setSelectedTextLayerId(newLayer.id);
+  };
+
+  const handleUpdateTextLayer = (
+    id: string,
+    patch: Partial<VideoTextLayer>,
+    commit = false
+  ) => {
+    setFramePreviewUri(null);
+    const prevSnap = paramsRef.current;
+    const existing = prevSnap.video.textLayers || [];
+    const nextLayers = existing.map((layer) =>
+      layer.id === id ? { ...layer, ...patch } : layer
+    );
+    const next: StudioParams = {
+      ...prevSnap,
+      video: {
+        ...prevSnap.video,
+        textLayers: nextLayers,
+      },
+    };
+    if (commit) {
+      pushSnapshot(pendingDragSnapshotRef.current || prevSnap);
+      pendingDragSnapshotRef.current = null;
+      applyAndSyncParams(next);
+      return;
+    }
+    if (!pendingDragSnapshotRef.current) {
+      pendingDragSnapshotRef.current = prevSnap;
+    }
+    applyAndSyncParams(next);
+  };
+
+  const handleMoveTextLayer = (
+    id: string,
+    x: number,
+    y: number,
+    commit = false
+  ) => {
+    handleUpdateTextLayer(
+      id,
+      {
+        x: Number(x.toFixed(3)),
+        y: Number(y.toFixed(3)),
+      },
+      commit
+    );
+  };
+
+  const handleDeleteTextLayer = (id: string) => {
+    setFramePreviewUri(null);
+    const existing = paramsRef.current.video.textLayers || [];
+    const nextLayers = existing.filter((layer) => layer.id !== id);
+    pushSnapshot(paramsRef.current);
+    pendingDragSnapshotRef.current = null;
+    const next: StudioParams = {
+      ...paramsRef.current,
+      video: {
+        ...paramsRef.current.video,
+        textLayers: nextLayers,
+      },
+    };
+    applyAndSyncParams(next);
+    setSelectedTextLayerId((prev) =>
+      prev === id ? (nextLayers[0]?.id ?? null) : prev
+    );
+  };
+
+  const handleRequestFramePreview = async () => {
+    if (!media || !media.isVideo || framePreviewLoading) return;
+    pausePlayback();
+    setFramePreviewLoading(true);
+    setErrorMsg(null);
+    try {
+      const res = await requestVideoFramePreview({
+        engineMode,
+        serverUrl,
+        media,
+        params: buildCurrentParams(),
+        timeSec: currentTimeRef.current,
+      });
+      setFramePreviewUri(res.uri);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Không tạo được khung hình xem trước.');
+    } finally {
+      setFramePreviewLoading(false);
+    }
   };
 
   const handleIsolateToggle = (nextIso: boolean) => {
@@ -553,6 +845,8 @@ export function StudioScreen() {
     void prepareAndLoadVocal(media, {
       pitchSemitones: paramsRef.current.pitchSemitones,
       isolateVocal: nextIso,
+      speed: paramsRef.current.video.speed,
+      preservePitch: paramsRef.current.video.preservePitch,
       preservePosition: true,
       label: nextIso ? 'Đang tách giọng khỏi nhạc...' : 'Đang khôi phục âm thanh gốc...',
     });
@@ -692,13 +986,17 @@ export function StudioScreen() {
     if (!media) return;
     setErrorMsg(null);
     setRenderLoading(true);
+    const effVizRatio =
+      paramsRef.current.video.aspectRatio === 'original'
+        ? '9:16'
+        : paramsRef.current.video.aspectRatio;
     setRenderProgress({
       fraction: 0,
       percent: 0,
       speed: 0,
       stage:
         outputFormat === 'visualizer'
-          ? 'Đang chuẩn bị Video Sóng Âm 9:16...'
+          ? `Đang chuẩn bị Video Sóng Âm ${effVizRatio}...`
           : `Đang chuẩn bị xuất ${outputFormat.toUpperCase()}...`,
     });
     renderCancelRef.current = null;
@@ -864,6 +1162,12 @@ export function StudioScreen() {
                       media={media}
                       videoPlayer={videoPlayer}
                       videoError={videoError}
+                      videoParams={params.video}
+                      sourceAspectRatio={sourceAspectRatio}
+                      currentTimeSec={currentTimeSec}
+                      selectedTextLayerId={selectedTextLayerId}
+                      framePreviewUri={framePreviewUri}
+                      framePreviewLoading={framePreviewLoading}
                       isPlaying={isPlaying}
                       isReady={rtReady}
                       preparing={rtPreparing}
@@ -873,6 +1177,10 @@ export function StudioScreen() {
                       peakR={peakR}
                       onTogglePlay={handleTogglePlay}
                       onChangeMonitorMode={handleChangeMonitorMode}
+                      onSelectTextLayer={setSelectedTextLayerId}
+                      onMoveTextLayer={handleMoveTextLayer}
+                      onRequestFramePreview={handleRequestFramePreview}
+                      onDismissFramePreview={() => setFramePreviewUri(null)}
                       onPickMedia={handlePickMedia}
                       onPickVideo={handlePickVideo}
                       onGoRecord={() => setActiveTab('record')}
@@ -917,6 +1225,7 @@ export function StudioScreen() {
                   ) : null}
 
                   <StudioEditorDock
+                    isVideo={Boolean(media.isVideo)}
                     presets={allPresets}
                     customPresetsCount={customPresets.length}
                     params={params}
@@ -924,16 +1233,29 @@ export function StudioScreen() {
                     trimStartText={trimStartText}
                     trimEndText={trimEndText}
                     aiCapabilities={aiCapabilities}
+                    currentTimeSec={currentTimeSec}
+                    selectedTextLayerId={selectedTextLayerId}
+                    framePreviewLoading={framePreviewLoading}
                     onSelectPreset={handleSelectPreset}
                     onOpenSavePreset={() => setSavePresetModalOpen(true)}
                     onUpdateParam={updateParam}
+                    onUpdateVideoParam={updateVideoParam}
                     onCommitHistory={commitPendingHistory}
                     onPitchCommit={handlePitchCommit}
+                    onSpeedCommit={handleSpeedCommit}
+                    onPreservePitchToggle={handlePreservePitchToggle}
                     onIsolateToggle={handleIsolateToggle}
                     onSelectBeat={(nextBeat) => setBeat(nextBeat)}
                     onTrimStartChange={handleTrimStartTextChange}
                     onTrimEndChange={handleTrimEndTextChange}
                     onResetPreset={handleResetPreset}
+                    onResetVideo={handleResetVideo}
+                    onResetVideoColor={handleResetVideoColor}
+                    onRequestFramePreview={handleRequestFramePreview}
+                    onSelectTextLayer={setSelectedTextLayerId}
+                    onAddTextLayer={handleAddTextLayer}
+                    onUpdateTextLayer={handleUpdateTextLayer}
+                    onDeleteTextLayer={handleDeleteTextLayer}
                   />
                 </>
               )
@@ -1088,6 +1410,7 @@ export function StudioScreen() {
         trimEndSec={params.trimEnd}
         outputFormat={outputFormat}
         exportQuality={exportQuality}
+        videoParams={params.video}
         visualizerStyle={visualizerStyle}
         visualizerBgImage={visualizerBgImage}
         rendering={renderLoading}
@@ -1096,6 +1419,8 @@ export function StudioScreen() {
         errorMsg={errorMsg}
         onSelectFormat={setOutputFormat}
         onSelectQuality={setExportQuality}
+        onChangeAspectRatio={(r: VideoAspectRatio) => updateVideoParam('aspectRatio', r, true)}
+        onChangeFitMode={(m: VideoFitMode) => updateVideoParam('fitMode', m, true)}
         onSelectVisualizerStyle={setVisualizerStyle}
         onPickVisualizerBg={handlePickVisualizerBg}
         onClearVisualizerBg={() => setVisualizerBgImage(null)}

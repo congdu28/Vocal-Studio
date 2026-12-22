@@ -380,8 +380,253 @@ async function runTests() {
     createdFiles.push(vizHdJson.filename);
     console.log(`   OK: WAV master=${wavJson.sizeBytes}B, MP3 compact=${mp3cJson.sizeBytes}B, viz HD=${vizHdProbe.width}x${vizHdProbe.height}`);
 
+    // Test 11: Video Aspect Ratio + Fit Modes (9:16 crop, 16:9 blur, 1:1 pad)
+    console.log('12. Testing v2.4 aspect ratios & fit modes (9:16 crop, 16:9 blur, 1:1 pad)...');
+    for (const [label, ratio, fitMode, quality, expW, expH] of [
+      ['9:16 crop compact', '9:16', 'crop', 'compact', 720, 1280],
+      ['16:9 blur compact', '16:9', 'blur', 'compact', 1280, 720],
+      ['1:1 pad compact', '1:1', 'pad', 'compact', 720, 720],
+    ]) {
+      const rf = new FormData();
+      rf.append('media', new Blob([fs.readFileSync(vocalVideo)], { type: 'video/mp4' }), 'vocal_video.mp4');
+      rf.append('outputFormat', 'mp4');
+      rf.append('quality', quality);
+      rf.append('params', JSON.stringify({ presetId: 'ballad', video: { aspectRatio: ratio, fitMode } }));
+      const rr = await fetch(`${baseUrl}/api/render`, { method: 'POST', body: rf });
+      const rj = await rr.json();
+      assert.strictEqual(rr.status, 200, `${label} failed: ${JSON.stringify(rj)}`);
+      const rp = await probeMedia(path.resolve(__dirname, '../tmp', rj.filename));
+      assert.strictEqual(rp.width, expW, `${label}: expected width ${expW}, got ${rp.width}`);
+      assert.strictEqual(rp.height, expH, `${label}: expected height ${expH}, got ${rp.height}`);
+      assert.strictEqual(rp.hasAudio, true);
+      createdFiles.push(rj.filename);
+      console.log(`   OK: ${label} -> ${rp.width}x${rp.height}`);
+    }
+
+    // Test 12: Visualizer with 16:9 (1280x720) and 1:1 (720x720)
+    console.log('13. Testing v2.4 multi-aspect visualizers (16:9 & 1:1)...');
+    for (const [ratio, expW, expH] of [
+      ['16:9', 1280, 720],
+      ['1:1', 720, 720],
+    ]) {
+      const vf = new FormData();
+      vf.append('media', new Blob([fs.readFileSync(vocalWav)], { type: 'audio/wav' }), 'vocal.wav');
+      vf.append('style', 'wave');
+      vf.append('quality', 'standard');
+      vf.append('params', JSON.stringify({ presetId: 'ballad', video: { aspectRatio: ratio } }));
+      const vr = await fetch(`${baseUrl}/api/visualizer`, { method: 'POST', body: vf });
+      const vj = await vr.json();
+      assert.strictEqual(vr.status, 200, `viz ${ratio} failed: ${JSON.stringify(vj)}`);
+      const vp = await probeMedia(path.resolve(__dirname, '../tmp', vj.filename));
+      assert.strictEqual(vp.width, expW);
+      assert.strictEqual(vp.height, expH);
+      createdFiles.push(vj.filename);
+      console.log(`   OK: viz ${ratio} -> ${vp.width}x${vp.height}`);
+    }
+
+    // Test 13: Speed 1.5x (preservePitch: true) & 0.75x (preservePitch: false)
+    console.log('14. Testing v2.4 speed controls (1.5x preservePitch=true, 0.75x preservePitch=false)...');
+    const spFastForm = new FormData();
+    spFastForm.append('media', new Blob([fs.readFileSync(vocalVideo)], { type: 'video/mp4' }), 'vocal_video.mp4');
+    spFastForm.append('outputFormat', 'mp4');
+    spFastForm.append('quality', 'compact');
+    spFastForm.append('params', JSON.stringify({ presetId: 'pop', video: { speed: 1.5, preservePitch: true } }));
+    const spFastRes = await fetch(`${baseUrl}/api/render`, { method: 'POST', body: spFastForm });
+    const spFastJson = await spFastRes.json();
+    assert.strictEqual(spFastRes.status, 200, `speed 1.5x failed: ${JSON.stringify(spFastJson)}`);
+    const spFastProbe = await probeMedia(path.resolve(__dirname, '../tmp', spFastJson.filename));
+    assert(spFastProbe.duration >= 2.3 && spFastProbe.duration <= 3.1, `Expected ~2.67s for 1.5x, got ${spFastProbe.duration}s`);
+    createdFiles.push(spFastJson.filename);
+
+    const spSlowForm = new FormData();
+    spSlowForm.append('media', new Blob([fs.readFileSync(vocalVideo)], { type: 'video/mp4' }), 'vocal_video.mp4');
+    spSlowForm.append('outputFormat', 'mp4');
+    spSlowForm.append('quality', 'compact');
+    spSlowForm.append('params', JSON.stringify({ presetId: 'ballad', video: { speed: 0.75, preservePitch: false } }));
+    const spSlowRes = await fetch(`${baseUrl}/api/render`, { method: 'POST', body: spSlowForm });
+    const spSlowJson = await spSlowRes.json();
+    assert.strictEqual(spSlowRes.status, 200, `speed 0.75x failed: ${JSON.stringify(spSlowJson)}`);
+    const spSlowProbe = await probeMedia(path.resolve(__dirname, '../tmp', spSlowJson.filename));
+    assert(spSlowProbe.duration >= 4.9 && spSlowProbe.duration <= 5.9, `Expected ~5.33s for 0.75x, got ${spSlowProbe.duration}s`);
+    createdFiles.push(spSlowJson.filename);
+    console.log(`   OK: 1.5x=${spFastProbe.duration}s, 0.75x=${spSlowProbe.duration}s`);
+
+    // Test 14: Color filters & adjustments (cinema + sliders, vintage, bw)
+    console.log('15. Testing v2.4 LGPLv3 color filters (cinema+sliders, vintage, bw)...');
+    for (const [label, videoCfg] of [
+      ['cinema+sliders', { filterPreset: 'cinema', brightness: 15, contrast: 20, saturation: 25, temperature: 15, sharpen: 40, vignette: 35 }],
+      ['vintage', { filterPreset: 'vintage' }],
+      ['bw', { filterPreset: 'bw' }],
+    ]) {
+      const cf = new FormData();
+      cf.append('media', new Blob([fs.readFileSync(vocalVideo)], { type: 'video/mp4' }), 'vocal_video.mp4');
+      cf.append('outputFormat', 'mp4');
+      cf.append('quality', 'compact');
+      cf.append('params', JSON.stringify({ presetId: 'acoustic', video: videoCfg }));
+      const cr = await fetch(`${baseUrl}/api/render`, { method: 'POST', body: cf });
+      const cj = await cr.json();
+      assert.strictEqual(cr.status, 200, `color ${label} failed: ${JSON.stringify(cj)}`);
+      const cp = await probeMedia(path.resolve(__dirname, '../tmp', cj.filename));
+      assert.strictEqual(cp.hasVideo, true);
+      createdFiles.push(cj.filename);
+      console.log(`   OK: color ${label} -> ${cj.sizeBytes}B`);
+    }
+
+    // Test 15: POST /api/preview-frame & /api/prepare-audio with speed=1.25&preservePitch=true
+    console.log('16. Testing POST /api/preview-frame & /api/prepare-audio speed compensation...');
+    const frameForm = new FormData();
+    frameForm.append('media', new Blob([fs.readFileSync(vocalVideo)], { type: 'video/mp4' }), 'vocal_video.mp4');
+    frameForm.append('timeSec', '1.2');
+    frameForm.append('params', JSON.stringify({
+      video: { aspectRatio: '9:16', fitMode: 'blur', filterPreset: 'cinema', brightness: 10, sharpen: 25 },
+    }));
+    const frameRes = await fetch(`${baseUrl}/api/preview-frame`, { method: 'POST', body: frameForm });
+    const frameJson = await frameRes.json();
+    assert.strictEqual(frameRes.status, 200, `preview-frame failed: ${JSON.stringify(frameJson)}`);
+    const frameBin = await fetch(`${baseUrl}${frameJson.frameUrl}`);
+    const frameBuf = Buffer.from(await frameBin.arrayBuffer());
+    assert(frameBuf.length > 1000, `Expected JPEG > 1000B, got ${frameBuf.length}B`);
+    assert(frameJson.height > frameJson.width, `Expected portrait frame, got ${frameJson.width}x${frameJson.height}`);
+    createdFiles.push(path.basename(frameJson.frameUrl));
+
+    const rtSpeedForm = new FormData();
+    rtSpeedForm.append('media', new Blob([fs.readFileSync(vocalVideo)], { type: 'video/mp4' }), 'vocal_video.mp4');
+    rtSpeedForm.append('pitchSemitones', '0');
+    rtSpeedForm.append('speed', '1.25');
+    rtSpeedForm.append('preservePitch', 'true');
+    const rtSpeedRes = await fetch(`${baseUrl}/api/prepare-audio`, { method: 'POST', body: rtSpeedForm });
+    const rtSpeedJson = await rtSpeedRes.json();
+    assert.strictEqual(rtSpeedRes.status, 200, `prepare-audio speed failed: ${JSON.stringify(rtSpeedJson)}`);
+    const rtSpeedName = path.basename(rtSpeedJson.vocalAudioUrl);
+    const rtSpeedProbe = await probeMedia(path.resolve(__dirname, '../tmp', rtSpeedName));
+    assert(rtSpeedProbe.duration >= 3.6 && rtSpeedProbe.duration <= 4.4, `Expected original ~4s duration preserved, got ${rtSpeedProbe.duration}s`);
+    createdFiles.push(rtSpeedName);
+    console.log(`   OK: preview-frame ${frameJson.width}x${frameJson.height} (${frameBuf.length}B), rt-speed dur=${rtSpeedProbe.duration}s`);
+
+    // Test 16: MP4 render with 2 Vietnamese UTF-8 libass text layers + 9:16 blur + speed 1.25x
+    console.log('17. Testing v2.4 MP4 render with 2 Vietnamese libass text layers (9:16 blur, 1.25x)...');
+    const txtRenderForm = new FormData();
+    txtRenderForm.append('media', new Blob([fs.readFileSync(vocalVideo)], { type: 'video/mp4' }), 'vocal_video.mp4');
+    txtRenderForm.append('outputFormat', 'mp4');
+    txtRenderForm.append('quality', 'compact');
+    txtRenderForm.append('params', JSON.stringify({
+      presetId: 'ballad',
+      video: {
+        aspectRatio: '9:16',
+        fitMode: 'blur',
+        speed: 1.25,
+        preservePitch: true,
+        textLayers: [
+          {
+            id: 'txt_title',
+            text: 'Tiếng Việt có dấu: Đường Một Chiều 🎤',
+            x: 0.5,
+            y: 0.2,
+            fontSize: 48,
+            color: '#FFFFFF',
+            bgColor: null,
+            bgOpacity: 0,
+            outlineColor: '#000000',
+            outlineWidth: 3,
+            bold: true,
+            italic: false,
+            stylePreset: 'classic',
+            startSec: 0,
+            endSec: 2.5,
+            fade: true,
+          },
+          {
+            id: 'txt_sub',
+            text: 'Bản thu âm thử nghiệm\nVocal Studio v2.4',
+            x: 0.5,
+            y: 0.8,
+            fontSize: 40,
+            color: '#FFD60A',
+            bgColor: '#000000',
+            bgOpacity: 65,
+            outlineColor: '#000000',
+            outlineWidth: 0,
+            bold: true,
+            italic: true,
+            stylePreset: 'pill',
+            startSec: 0.4,
+            endSec: 0,
+            fade: true,
+          },
+        ],
+      },
+    }));
+    const txtRenderRes = await fetch(`${baseUrl}/api/render`, { method: 'POST', body: txtRenderForm });
+    const txtRenderJson = await txtRenderRes.json();
+    assert.strictEqual(txtRenderRes.status, 200, `text MP4 render failed: ${JSON.stringify(txtRenderJson)}`);
+    const txtRenderProbe = await probeMedia(path.resolve(__dirname, '../tmp', txtRenderJson.filename));
+    assert.strictEqual(txtRenderProbe.hasVideo, true);
+    assert.strictEqual(txtRenderProbe.hasAudio, true);
+    assert.strictEqual(txtRenderProbe.width, 720, `Expected width 720, got ${txtRenderProbe.width}`);
+    assert.strictEqual(txtRenderProbe.height, 1280, `Expected height 1280, got ${txtRenderProbe.height}`);
+    assert(txtRenderProbe.duration >= 2.8 && txtRenderProbe.duration <= 3.6, `Expected ~3.2s for 1.25x, got ${txtRenderProbe.duration}s`);
+    assert(txtRenderJson.sizeBytes > 10000, `Expected non-empty MP4, got ${txtRenderJson.sizeBytes}B`);
+    createdFiles.push(txtRenderJson.filename);
+    console.log(`   OK: text MP4 ${txtRenderProbe.width}x${txtRenderProbe.height}, ${txtRenderProbe.duration}s, ${txtRenderJson.sizeBytes}B`);
+
+    // Test 17: 1:1 Visualizer & preview-frame with Vietnamese libass text layer
+    console.log('18. Testing v2.4 visualizer (1:1) & preview-frame with Vietnamese libass text...');
+    const sampleTextLayer = {
+      id: 'txt_viz',
+      text: 'Đường Một Chiều • Phiên bản đặc biệt',
+      x: 0.5,
+      y: 0.82,
+      fontSize: 44,
+      color: '#FFFFFF',
+      bgColor: '#0A84FF',
+      bgOpacity: 70,
+      outlineColor: '#000000',
+      outlineWidth: 0,
+      bold: true,
+      italic: false,
+      stylePreset: 'pill',
+      startSec: 0,
+      endSec: 0,
+      fade: true,
+    };
+    const vizTxtForm = new FormData();
+    vizTxtForm.append('media', new Blob([fs.readFileSync(vocalWav)], { type: 'audio/wav' }), 'vocal.wav');
+    vizTxtForm.append('style', 'wave');
+    vizTxtForm.append('quality', 'standard');
+    vizTxtForm.append('params', JSON.stringify({
+      presetId: 'ballad',
+      video: { aspectRatio: '1:1', textLayers: [sampleTextLayer] },
+    }));
+    const vizTxtRes = await fetch(`${baseUrl}/api/visualizer`, { method: 'POST', body: vizTxtForm });
+    const vizTxtJson = await vizTxtRes.json();
+    assert.strictEqual(vizTxtRes.status, 200, `viz text failed: ${JSON.stringify(vizTxtJson)}`);
+    const vizTxtProbe = await probeMedia(path.resolve(__dirname, '../tmp', vizTxtJson.filename));
+    assert.strictEqual(vizTxtProbe.hasVideo, true);
+    assert.strictEqual(vizTxtProbe.hasAudio, true);
+    assert.strictEqual(vizTxtProbe.width, 720);
+    assert.strictEqual(vizTxtProbe.height, 720);
+    createdFiles.push(vizTxtJson.filename);
+
+    const frameTxtForm = new FormData();
+    frameTxtForm.append('media', new Blob([fs.readFileSync(vocalVideo)], { type: 'video/mp4' }), 'vocal_video.mp4');
+    frameTxtForm.append('timeSec', '1.5');
+    frameTxtForm.append('params', JSON.stringify({
+      video: { aspectRatio: '9:16', fitMode: 'crop', textLayers: [sampleTextLayer] },
+    }));
+    const frameTxtRes = await fetch(`${baseUrl}/api/preview-frame`, { method: 'POST', body: frameTxtForm });
+    const frameTxtJson = await frameTxtRes.json();
+    assert.strictEqual(frameTxtRes.status, 200, `preview-frame text failed: ${JSON.stringify(frameTxtJson)}`);
+    const frameTxtBin = await fetch(`${baseUrl}${frameTxtJson.frameUrl}`);
+    const frameTxtBuf = Buffer.from(await frameTxtBin.arrayBuffer());
+    assert(frameTxtBuf.length > 1000, `Expected JPEG > 1000B, got ${frameTxtBuf.length}B`);
+    createdFiles.push(path.basename(frameTxtJson.frameUrl));
+
+    const leftoverAss = fs.readdirSync(path.resolve(__dirname, '../tmp')).filter((f) => f.endsWith('.ass'));
+    assert.strictEqual(leftoverAss.length, 0, `Expected zero leftover .ass files, found: ${leftoverAss.join(', ')}`);
+    console.log(`   OK: viz text ${vizTxtProbe.width}x${vizTxtProbe.height}, preview-frame text ${frameTxtJson.width}x${frameTxtJson.height} (${frameTxtBuf.length}B), 0 leftover .ass`);
+
     console.log('');
-    console.log('✅ ALL V2.3 SERVER TESTS PASSED!');
+    console.log('✅ ALL V2.4 SERVER TESTS PASSED!');
   } finally {
     server.close();
     for (const f of createdFiles) {

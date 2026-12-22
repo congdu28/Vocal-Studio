@@ -1,6 +1,8 @@
-import React from 'react';
+import React, { useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Image,
+  PanResponder,
   Platform,
   Pressable,
   StyleSheet,
@@ -9,9 +11,19 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
 import { VideoPlayer, VideoView } from 'expo-video';
 import { COLORS, RADIUS, SQUIRCLE, TOUCH, TYPE } from '../constants/theme';
-import { SelectedMedia } from '../types/studio';
+import {
+  buildWebCssFilter,
+  formatSpeed,
+  getAspectRatioNumeric,
+  getNativeTintOverlay,
+  hasActiveColorEdits,
+  hasActiveTextLayers,
+  hexToRgba,
+} from '../constants/videoEdit';
+import { SelectedMedia, VideoEditParams, VideoTextLayer } from '../types/studio';
 import { RealtimeMonitorMode } from '../audio/realtimeDspSource';
 import { GlassSurface, SoftGlassCard } from './GlassSurface';
 
@@ -19,6 +31,12 @@ interface StudioStageProps {
   media: SelectedMedia | null;
   videoPlayer: VideoPlayer | null;
   videoError: boolean;
+  videoParams?: VideoEditParams;
+  sourceAspectRatio?: number | null;
+  currentTimeSec?: number;
+  selectedTextLayerId?: string | null;
+  framePreviewUri?: string | null;
+  framePreviewLoading?: boolean;
   isPlaying: boolean;
   isReady: boolean;
   preparing: boolean;
@@ -28,10 +46,127 @@ interface StudioStageProps {
   peakR: number;
   onTogglePlay: () => void;
   onChangeMonitorMode: (mode: RealtimeMonitorMode) => void;
+  onSelectTextLayer?: (id: string | null) => void;
+  onMoveTextLayer?: (id: string, x: number, y: number, commit?: boolean) => void;
+  onRequestFramePreview?: () => void;
+  onDismissFramePreview?: () => void;
   onPickMedia: () => void;
   onPickVideo: () => void;
   onGoRecord: () => void;
   onClearMedia: () => void;
+}
+
+interface DraggableTextOverlayProps {
+  layer: VideoTextLayer;
+  boxWidth: number;
+  boxHeight: number;
+  selected: boolean;
+  isPlaying: boolean;
+  onSelect?: (id: string) => void;
+  onMove?: (id: string, x: number, y: number, commit?: boolean) => void;
+}
+
+function DraggableTextOverlay({
+  layer,
+  boxWidth,
+  boxHeight,
+  selected,
+  isPlaying,
+  onSelect,
+  onMove,
+}: DraggableTextOverlayProps) {
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  const layerRef = useRef(layer);
+  layerRef.current = layer;
+  const boxRef = useRef({ width: boxWidth, height: boxHeight });
+  boxRef.current = { width: boxWidth, height: boxHeight };
+  const onSelectRef = useRef(onSelect);
+  onSelectRef.current = onSelect;
+  const onMoveRef = useRef(onMove);
+  onMoveRef.current = onMove;
+  const startPosRef = useRef({ x: layer.x, y: layer.y });
+
+  const panResponder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: () => true,
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderGrant: () => {
+        startPosRef.current = { x: layerRef.current.x, y: layerRef.current.y };
+        onSelectRef.current?.(layerRef.current.id);
+      },
+      onPanResponderMove: (_evt, gesture) => {
+        const bw = Math.max(1, boxRef.current.width);
+        const bh = Math.max(1, boxRef.current.height);
+        const nx = Math.max(0.08, Math.min(0.92, startPosRef.current.x + gesture.dx / bw));
+        const ny = Math.max(0.08, Math.min(0.92, startPosRef.current.y + gesture.dy / bh));
+        onMoveRef.current?.(layerRef.current.id, nx, ny, false);
+      },
+      onPanResponderRelease: (_evt, gesture) => {
+        const bw = Math.max(1, boxRef.current.width);
+        const bh = Math.max(1, boxRef.current.height);
+        const nx = Math.max(0.08, Math.min(0.92, startPosRef.current.x + gesture.dx / bw));
+        const ny = Math.max(0.08, Math.min(0.92, startPosRef.current.y + gesture.dy / bh));
+        if (Math.abs(gesture.dx) > 1 || Math.abs(gesture.dy) > 1) {
+          onMoveRef.current?.(layerRef.current.id, nx, ny, true);
+        }
+      },
+    })
+  ).current;
+
+  const shortScale = Math.min(boxWidth, boxHeight) / 720;
+  const fontSize = Math.max(10, Math.round((layer.fontSize || 48) * shortScale));
+  const hasBgBox = Boolean(layer.bgColor) && (layer.bgOpacity || 0) > 0;
+  const padH = hasBgBox ? Math.max(5, Math.round(fontSize * 0.28)) : 4;
+  const padV = hasBgBox ? Math.max(3, Math.round(fontSize * 0.14)) : 2;
+  const left = layer.x * boxWidth - size.width / 2;
+  const top = layer.y * boxHeight - size.height / 2;
+
+  return (
+    <View
+      {...panResponder.panHandlers}
+      onLayout={(e) => {
+        const { width, height } = e.nativeEvent.layout;
+        if (Math.abs(width - size.width) > 0.5 || Math.abs(height - size.height) > 0.5) {
+          setSize({ width, height });
+        }
+      }}
+      style={[
+        styles.textOverlayWrap,
+        {
+          left: size.width > 0 ? left : boxWidth * layer.x,
+          top: size.height > 0 ? top : boxHeight * layer.y,
+          maxWidth: Math.max(80, boxWidth - 16),
+          paddingHorizontal: padH,
+          paddingVertical: padV,
+          backgroundColor: hasBgBox && layer.bgColor ? hexToRgba(layer.bgColor, layer.bgOpacity) : 'transparent',
+          borderRadius: hasBgBox ? 6 : 4,
+          borderWidth: selected && !isPlaying ? 1 : 0,
+          borderColor: COLORS.accent,
+          borderStyle: 'dashed',
+          opacity: size.width > 0 ? 1 : 0,
+        },
+      ]}
+    >
+      <Text
+        style={[
+          styles.textOverlayLabel,
+          {
+            fontSize,
+            lineHeight: Math.round(fontSize * 1.18),
+            color: layer.color || '#FFFFFF',
+            fontWeight: layer.bold ? '700' : '400',
+            fontStyle: layer.italic ? 'italic' : 'normal',
+            textShadowColor: layer.outlineWidth > 0 ? layer.outlineColor || '#000000' : 'transparent',
+            textShadowRadius: layer.outlineWidth > 0 ? Math.max(2, layer.outlineWidth * 1.2) : 0,
+            textShadowOffset: { width: 0, height: 1 },
+          },
+        ]}
+      >
+        {layer.text}
+      </Text>
+    </View>
+  );
 }
 
 function StereoVuMeter({ peakL, peakR }: { peakL: number; peakR: number }) {
@@ -91,6 +226,12 @@ export function StudioStage({
   media,
   videoPlayer,
   videoError,
+  videoParams,
+  sourceAspectRatio,
+  currentTimeSec = 0,
+  selectedTextLayerId = null,
+  framePreviewUri,
+  framePreviewLoading,
   isPlaying,
   isReady,
   preparing,
@@ -100,13 +241,18 @@ export function StudioStage({
   peakR,
   onTogglePlay,
   onChangeMonitorMode,
+  onSelectTextLayer,
+  onMoveTextLayer,
+  onRequestFramePreview,
+  onDismissFramePreview,
   onPickMedia,
   onPickVideo,
   onGoRecord,
   onClearMedia,
 }: StudioStageProps) {
   const { width } = useWindowDimensions();
-  const videoHeight = width >= 600 ? 270 : 224;
+  const stageOuterHeight = width >= 600 ? 320 : 276;
+  const maxBoxWidth = Math.min(width - 52, 650);
 
   // Zen Empty State — spacious, calm, zero clutter
   if (!media) {
@@ -163,7 +309,6 @@ export function StudioStage({
     </View>
   ) : null;
 
-  // Header strip sits cleanly ABOVE the video / audio monitor (zero clutter blocking faces)
   const headerStrip = (
     <View style={styles.headerStrip}>
       <View style={styles.titleCluster}>
@@ -198,42 +343,227 @@ export function StudioStage({
   );
 
   if (media.isVideo) {
+    const activeRatioId = videoParams?.aspectRatio || 'original';
+    const isCustomRatio = activeRatioId !== 'original';
+    const fitMode = videoParams?.fitMode || 'crop';
+    const targetRatio =
+      getAspectRatioNumeric(activeRatioId) ||
+      (sourceAspectRatio && sourceAspectRatio > 0 ? sourceAspectRatio : 16 / 9);
+
+    let boxWidth = maxBoxWidth;
+    let boxHeight = Math.round(boxWidth / targetRatio);
+    if (boxHeight > stageOuterHeight) {
+      boxHeight = stageOuterHeight;
+      boxWidth = Math.round(boxHeight * targetRatio);
+    }
+
+    const contentFit = isCustomRatio && fitMode === 'crop' ? 'cover' : 'contain';
+    const speed = videoParams?.speed ?? 1;
+    const hasSpeedBadge = Math.abs(speed - 1) >= 0.01;
+    const hasColor = videoParams ? hasActiveColorEdits(videoParams) : false;
+    const hasText = videoParams ? hasActiveTextLayers(videoParams) : false;
+    const showTrueColorBtn =
+      Platform.OS !== 'web' &&
+      !videoError &&
+      Boolean(onRequestFramePreview) &&
+      (hasColor || hasText || (isCustomRatio && fitMode === 'blur'));
+
+    const webCssFilter =
+      Platform.OS === 'web' && videoParams ? buildWebCssFilter(videoParams) : 'none';
+    const nativeTint =
+      Platform.OS !== 'web' && videoParams ? getNativeTintOverlay(videoParams) : null;
+
+    const visibleTextLayers =
+      !framePreviewUri && videoParams?.textLayers
+        ? videoParams.textLayers.filter((l) => {
+            if (!l.text || !l.text.trim()) return false;
+            const inTime =
+              currentTimeSec >= l.startSec &&
+              (l.endSec <= l.startSec || currentTimeSec <= l.endSec);
+            return inTime || (!isPlaying && l.id === selectedTextLayerId);
+          })
+        : [];
+
     return (
       <View style={styles.stageWrap}>
         {headerStrip}
 
-        <View style={[styles.videoFrame, { height: videoHeight }]}>
-          {videoPlayer && !videoError ? (
-            <VideoView
-              player={videoPlayer}
-              style={styles.videoView}
-              nativeControls={false}
-              contentFit="contain"
-              playsInline
-              {...(Platform.OS === 'android' ? { surfaceType: 'textureView' as const } : {})}
-            />
-          ) : (
-            <View style={styles.videoFallback}>
-              <Ionicons name="videocam-off-outline" size={30} color={COLORS.labelSecondary} />
-              <Text style={styles.fallbackTitle}>Định dạng hình ảnh hiếm</Text>
-              <Text style={styles.fallbackSub}>
-                Âm thanh vẫn chỉnh realtime mượt mà. Khi xuất MP4 sẽ tự chuyển sang H.264.
-              </Text>
-            </View>
-          )}
-
-          {/* Clean tap-to-play surface */}
+        <View style={[styles.videoFrame, { height: stageOuterHeight }]}>
+          {/* Background tap surface for outer letterbox bars */}
           <Pressable
             onPress={onTogglePlay}
             accessibilityLabel={isPlaying ? 'Tạm dừng video' : 'Phát video'}
-            style={styles.tapOverlay}
+            style={StyleSheet.absoluteFill}
+          />
+
+          {/* Aspect-ratio-accurate inner preview box */}
+          <View
+            style={[
+              styles.aspectBox,
+              {
+                width: boxWidth,
+                height: boxHeight,
+                borderColor: isCustomRatio ? 'rgba(255, 255, 255, 0.24)' : 'transparent',
+                borderWidth: isCustomRatio ? 1 : 0,
+              },
+            ]}
           >
-            {!isPlaying ? (
-              <GlassSurface intensity={60} variant="pill" style={styles.centerPlayGlass}>
-                <Ionicons name="play" size={26} color="#FFFFFF" style={{ marginLeft: 3 }} />
-              </GlassSurface>
+            {isCustomRatio && fitMode === 'blur' ? (
+              <LinearGradient
+                colors={['#0E1A30', '#1B2D4E', '#0A1324']}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={StyleSheet.absoluteFill}
+              />
             ) : null}
-          </Pressable>
+
+            {videoPlayer && !videoError ? (
+              <View
+                style={[
+                  StyleSheet.absoluteFill,
+                  Platform.OS === 'web' && webCssFilter !== 'none'
+                    ? ({ filter: webCssFilter } as any)
+                    : null,
+                ]}
+              >
+                <VideoView
+                  player={videoPlayer}
+                  style={styles.videoView}
+                  nativeControls={false}
+                  contentFit={contentFit}
+                  playsInline
+                  {...(Platform.OS === 'android' ? { surfaceType: 'textureView' as const } : {})}
+                />
+              </View>
+            ) : (
+              <View style={styles.videoFallback}>
+                <Ionicons name="videocam-off-outline" size={30} color={COLORS.labelSecondary} />
+                <Text style={styles.fallbackTitle}>Định dạng hình ảnh hiếm</Text>
+                <Text style={styles.fallbackSub}>
+                  Âm thanh vẫn chỉnh realtime mượt mà. Khi xuất MP4 sẽ tự chuyển sang H.264.
+                </Text>
+              </View>
+            )}
+
+            {/* Lightweight Native Tint / Brightness / Vignette approximation */}
+            {!framePreviewUri && nativeTint ? (
+              <>
+                {nativeTint.color ? (
+                  <View
+                    pointerEvents="none"
+                    style={[StyleSheet.absoluteFill, { backgroundColor: nativeTint.color }]}
+                  />
+                ) : null}
+                {nativeTint.brightnessOverlay ? (
+                  <View
+                    pointerEvents="none"
+                    style={[
+                      StyleSheet.absoluteFill,
+                      { backgroundColor: nativeTint.brightnessOverlay },
+                    ]}
+                  />
+                ) : null}
+                {nativeTint.vignetteOpacity > 0 ? (
+                  <View
+                    pointerEvents="none"
+                    style={[
+                      StyleSheet.absoluteFill,
+                      {
+                        borderWidth: Math.round(14 + nativeTint.vignetteOpacity * 22),
+                        borderColor: `rgba(0, 0, 0, ${nativeTint.vignetteOpacity})`,
+                      },
+                    ]}
+                  />
+                ) : null}
+              </>
+            ) : null}
+
+            {/* Tap-to-play surface sits BEHIND draggable text layers so dragging text works effortlessly */}
+            <Pressable
+              onPress={onTogglePlay}
+              accessibilityLabel={isPlaying ? 'Tạm dừng video' : 'Phát video'}
+              style={styles.tapOverlay}
+            >
+              {!isPlaying && !framePreviewUri && visibleTextLayers.length === 0 ? (
+                <GlassSurface intensity={60} variant="pill" style={styles.centerPlayGlass}>
+                  <Ionicons name="play" size={26} color="#FFFFFF" style={{ marginLeft: 3 }} />
+                </GlassSurface>
+              ) : null}
+            </Pressable>
+
+            {/* Draggable WYSIWYG Text Overlays */}
+            {visibleTextLayers.map((layer) => (
+              <DraggableTextOverlay
+                key={layer.id}
+                layer={layer}
+                boxWidth={boxWidth}
+                boxHeight={boxHeight}
+                selected={layer.id === selectedTextLayerId}
+                isPlaying={isPlaying}
+                onSelect={(id) => onSelectTextLayer?.(id)}
+                onMove={onMoveTextLayer}
+              />
+            ))}
+
+            {/* Pixel-accurate FFmpeg Frame Preview Overlay (includes libass text) */}
+            {framePreviewUri ? (
+              <View style={StyleSheet.absoluteFill}>
+                <Image
+                  source={{ uri: framePreviewUri }}
+                  style={StyleSheet.absoluteFill}
+                  resizeMode="contain"
+                />
+                <View style={styles.trueColorBanner}>
+                  <Text style={styles.trueColorBannerText}>Màu & Chữ thật FFmpeg</Text>
+                  {onDismissFramePreview ? (
+                    <Pressable
+                      onPress={onDismissFramePreview}
+                      hitSlop={8}
+                      accessibilityLabel="Đóng ảnh xem trước"
+                    >
+                      <Ionicons name="close-circle" size={16} color="#FFFFFF" />
+                    </Pressable>
+                  ) : null}
+                </View>
+              </View>
+            ) : null}
+          </View>
+
+          {/* Compact top-left status chips for active ratio / speed */}
+          {isCustomRatio || hasSpeedBadge ? (
+            <View style={styles.topLeftBadges} pointerEvents="none">
+              {isCustomRatio ? (
+                <GlassSurface intensity={60} variant="pill" style={styles.infoBadge}>
+                  <Text style={styles.infoBadgeText}>{activeRatioId}</Text>
+                </GlassSurface>
+              ) : null}
+              {hasSpeedBadge ? (
+                <GlassSurface intensity={60} variant="pill" style={styles.infoBadge}>
+                  <Text style={styles.infoBadgeText}>{formatSpeed(speed)}</Text>
+                </GlassSurface>
+              ) : null}
+            </View>
+          ) : null}
+
+          {/* Native 1-tap True Color / libass Frame button at bottom-left */}
+          {showTrueColorBtn ? (
+            <View style={styles.bottomLeftAction} pointerEvents="box-none">
+              <Pressable
+                onPress={onRequestFramePreview}
+                disabled={framePreviewLoading}
+                style={({ pressed }) => [pressed && { opacity: 0.78 }]}
+              >
+                <GlassSurface intensity={65} variant="pill" style={styles.trueColorBtn}>
+                  {framePreviewLoading ? (
+                    <ActivityIndicator size="small" color={COLORS.accent} />
+                  ) : (
+                    <Ionicons name="color-wand-outline" size={15} color={COLORS.accent} />
+                  )}
+                  <Text style={styles.trueColorBtnText}>Màu thật</Text>
+                </GlassSurface>
+              </Pressable>
+            </View>
+          ) : null}
 
           {/* Single floating Liquid Glass A/B pill at bottom-right */}
           <View style={styles.bottomRightAb} pointerEvents="box-none">
@@ -384,7 +714,15 @@ const styles = StyleSheet.create({
     backgroundColor: '#000000',
     overflow: 'hidden',
     position: 'relative',
+    alignItems: 'center',
+    justifyContent: 'center',
     ...SQUIRCLE,
+  },
+  aspectBox: {
+    backgroundColor: '#000000',
+    overflow: 'hidden',
+    position: 'relative',
+    borderRadius: 8,
   },
   videoView: {
     width: '100%',
@@ -409,10 +747,58 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     lineHeight: 17,
   },
+  textOverlayWrap: {
+    position: 'absolute',
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 8,
+  },
+  textOverlayLabel: {
+    textAlign: 'center',
+  },
+  topLeftBadges: {
+    position: 'absolute',
+    top: 10,
+    left: 10,
+    flexDirection: 'row',
+    gap: 6,
+  },
+  infoBadge: {
+    borderRadius: RADIUS.pill,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255, 255, 255, 0.22)',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  infoBadgeText: {
+    ...TYPE.micro,
+    ...TYPE.mono,
+    color: COLORS.label,
+    fontWeight: '700',
+  },
+  trueColorBanner: {
+    position: 'absolute',
+    top: 8,
+    right: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: RADIUS.pill,
+    backgroundColor: 'rgba(10, 14, 24, 0.78)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.accentBorder,
+  },
+  trueColorBannerText: {
+    ...TYPE.micro,
+    color: '#FFFFFF',
+    fontWeight: '600',
+  },
   tapOverlay: {
     position: 'absolute',
     top: 0,
-    bottom: 52,
+    bottom: 0,
     left: 0,
     right: 0,
     alignItems: 'center',
@@ -426,6 +812,27 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(255, 255, 255, 0.28)',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  bottomLeftAction: {
+    position: 'absolute',
+    bottom: 10,
+    left: 10,
+  },
+  trueColorBtn: {
+    minHeight: 38,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingHorizontal: 13,
+    borderRadius: RADIUS.pill,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.18)',
+  },
+  trueColorBtnText: {
+    ...TYPE.caption,
+    color: COLORS.label,
+    fontWeight: '600',
   },
   bottomRightAb: {
     position: 'absolute',

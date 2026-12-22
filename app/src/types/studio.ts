@@ -4,6 +4,59 @@ export type EngineMode = 'local' | 'server';
 export type OutputFormat = 'mp4' | 'mp3' | 'wav' | 'visualizer';
 export type ExportQuality = 'compact' | 'standard' | 'high' | 'master';
 export type VisualizerStyle = 'wave' | 'bars';
+export type VideoAspectRatio = 'original' | '9:16' | '16:9' | '1:1' | '4:5' | '3:4';
+export type VideoFitMode = 'crop' | 'blur' | 'pad';
+export type VideoFilterPresetId =
+  | 'none'
+  | 'vivid'
+  | 'warm'
+  | 'cool'
+  | 'cinema'
+  | 'vintage'
+  | 'bw'
+  | 'fade';
+
+export type TextStylePresetId = 'classic' | 'pill' | 'karaoke' | 'cinema' | 'neon';
+
+export interface VideoTextLayer {
+  id: string;
+  text: string;
+  x: number;              // 0.08 .. 0.92
+  y: number;              // 0.08 .. 0.92
+  fontSize: number;       // 24 .. 96 (relative to 720px short side)
+  color: string;          // hex e.g. '#FFFFFF'
+  bgColor: string | null; // hex or null
+  bgOpacity: number;      // 0 .. 100
+  outlineColor: string;   // hex
+  outlineWidth: number;   // 0 .. 6
+  bold: boolean;
+  italic: boolean;
+  stylePreset: TextStylePresetId;
+  startSec: number;       // >= 0
+  endSec: number;         // 0 = end of clip
+  fade: boolean;
+}
+
+export interface VideoEditParams {
+  aspectRatio: VideoAspectRatio;
+  fitMode: VideoFitMode;
+  speed: number;          // 0.5 .. 2.0
+  preservePitch: boolean;
+  filterPreset: VideoFilterPresetId;
+  brightness: number;     // -50 .. 50
+  contrast: number;       // -50 .. 50
+  saturation: number;     // -100 .. 100
+  temperature: number;    // -50 .. 50
+  sharpen: number;        // 0 .. 100
+  vignette: number;       // 0 .. 100
+  textLayers: VideoTextLayer[];
+}
+
+export interface VideoFramePreviewResponse {
+  uri: string;
+  width: number;
+  height: number;
+}
 
 export interface ProcessingProgress {
   fraction: number; // 0 .. 1
@@ -32,6 +85,7 @@ export interface StudioParams {
   syncMs: number;         // -2000 .. 2000
   trimStart: number;      // seconds
   trimEnd: number;        // seconds (0 = end of file)
+  video: VideoEditParams;
 }
 
 export interface StudioPreset {
@@ -46,7 +100,7 @@ export interface StudioPreset {
     | 'mic-outline'
     | 'star-outline';
   isCustom?: boolean;
-  params: Omit<StudioParams, 'presetId' | 'trimStart' | 'trimEnd'>;
+  params: Omit<StudioParams, 'presetId' | 'trimStart' | 'trimEnd' | 'video'>;
 }
 
 export interface SelectedMedia {
@@ -65,6 +119,7 @@ export interface ProbeInfo {
   hasAudio: boolean;
   width: number;
   height: number;
+  fps?: number;
   audioCodec: string | null;
   videoCodec: string | null;
 }

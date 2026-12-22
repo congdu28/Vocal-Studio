@@ -15,6 +15,7 @@ import {
   SelectedMedia,
   SeparateResponse,
   StudioParams,
+  VideoFramePreviewResponse,
   VisualizerStyle,
 } from '../types/studio';
 import {
@@ -23,6 +24,7 @@ import {
   localPrepareBeatAudio,
   localPrepareRealtimeAudio,
   localPreview,
+  localPreviewFrame,
   localProbe,
   localRender,
   localRenderVisualizer,
@@ -416,15 +418,21 @@ export async function requestPrepareRealtimeAudio(options: {
   media: SelectedMedia;
   pitchSemitones?: number;
   isolateVocal?: boolean;
+  speed?: number;
+  preservePitch?: boolean;
   onProgress?: (p: ProcessingProgress) => void;
   onCancelReady?: (cancelFn: () => void) => void;
 }): Promise<PrepareRealtimeAudioResult> {
   const mode = options.engineMode ?? getDefaultEngineMode();
+  const speed = Math.max(0.5, Math.min(2, Number(options.speed) || 1));
+  const preservePitch = options.preservePitch !== false;
   if (mode === 'local' && isLocalEngineSupported) {
     return await localPrepareRealtimeAudio({
       media: options.media,
       pitchSemitones: options.pitchSemitones,
       isolateVocal: options.isolateVocal,
+      speed,
+      preservePitch,
       onProgress: options.onProgress,
       onCancelReady: options.onCancelReady,
     });
@@ -432,7 +440,10 @@ export async function requestPrepareRealtimeAudio(options: {
 
   const pitch = Number(options.pitchSemitones) || 0;
   const needsServer =
-    Math.abs(pitch) >= 0.05 || Boolean(options.isolateVocal) || options.media.isVideo;
+    Math.abs(pitch) >= 0.05 ||
+    Boolean(options.isolateVocal) ||
+    options.media.isVideo ||
+    (preservePitch && Math.abs(speed - 1) >= 0.01);
 
   if (!needsServer && Platform.OS === 'web') {
     return {
@@ -455,6 +466,8 @@ export async function requestPrepareRealtimeAudio(options: {
   await appendMediaToFormData(formData, 'media', options.media);
   formData.append('pitchSemitones', String(pitch));
   formData.append('isolateVocal', options.isolateVocal ? 'true' : 'false');
+  formData.append('speed', String(speed));
+  formData.append('preservePitch', preservePitch ? 'true' : 'false');
 
   const data = await postMultipartJson<{
     probe: PrepareRealtimeAudioResult['probe'];
@@ -474,12 +487,50 @@ export async function requestPrepareRealtimeAudio(options: {
 export async function requestPrepareBeatAudio(options: {
   engineMode?: EngineMode;
   beat: SelectedMedia;
+  speed?: number;
+  preservePitch?: boolean;
 }): Promise<string> {
   const mode = options.engineMode ?? getDefaultEngineMode();
   if (mode === 'local' && isLocalEngineSupported) {
-    return await localPrepareBeatAudio(options.beat);
+    return await localPrepareBeatAudio(options.beat, {
+      speed: options.speed,
+      preservePitch: options.preservePitch,
+    });
   }
   return options.beat.uri;
+}
+
+export async function requestVideoFramePreview(options: {
+  engineMode?: EngineMode;
+  serverUrl: string;
+  media: SelectedMedia;
+  params: StudioParams;
+  timeSec: number;
+}): Promise<VideoFramePreviewResponse> {
+  const mode = options.engineMode ?? getDefaultEngineMode();
+  if (mode === 'local' && isLocalEngineSupported) {
+    return await localPreviewFrame({
+      media: options.media,
+      params: options.params,
+      timeSec: options.timeSec,
+    });
+  }
+  const clean = options.serverUrl.trim().replace(/\/+$/, '');
+  const formData = new FormData();
+  await appendMediaToFormData(formData, 'media', options.media);
+  formData.append('params', JSON.stringify(options.params));
+  formData.append('timeSec', String(options.timeSec || 0));
+
+  const data = await postMultipartJson<{
+    frameUrl: string;
+    width: number;
+    height: number;
+  }>(`${clean}/api/preview-frame`, formData);
+  return {
+    uri: `${clean}${data.frameUrl}`,
+    width: data.width,
+    height: data.height,
+  };
 }
 
 /**

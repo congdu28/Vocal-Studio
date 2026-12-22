@@ -22,6 +22,7 @@ export interface RealtimeAudioHandle {
   setParams: (params: StudioParams) => void;
   setMonitorMode: (mode: RealtimeMonitorMode) => void;
   setTrim: (startSec: number, endSec: number) => void;
+  setPlaybackRate: (rate: number) => void;
 }
 
 export interface RealtimeAudioHostProps {

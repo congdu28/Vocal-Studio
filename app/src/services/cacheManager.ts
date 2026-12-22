@@ -9,6 +9,8 @@ const MANAGED_PREFIXES = [
   'mixed_',
   'viz_',
   'rt_',
+  'vframe_',
+  'text_',
   'upload_',
   'Vocal-Studio-',
 ];

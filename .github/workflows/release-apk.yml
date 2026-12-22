@@ -134,18 +134,20 @@ jobs:
             2. Mở file APK trên điện thoại Android để cài đặt (cho phép cài từ nguồn này nếu được hỏi).
             3. Chọn video quay hát hoặc file ghi âm bất kỳ — mọi thao tác xử lý âm thanh/video chạy trực tiếp trên máy bằng FFmpeg 9.0.2!
 
-            ### Điểm mới nổi bật ở bản v2.3
-            - **Xuất file đa chất lượng (`Nhẹ / Chuẩn / Cao / Master`)** cho mọi định dạng kèm ước tính dung lượng trực quan:
-              - **MP4 Video:** 720p (`2.5 Mbps`) → 1080p (`5 Mbps`) → 1080p HQ (`8 Mbps`) → Gốc 4K+ (`AAC 320k`)
-              - **Video Sóng Âm 9:16:** `720×1280` 24/25fps → **Full HD `1080×1920` 30fps**
-              - **MP3:** `128k / 192k / 256k / 320k`
-              - **WAV:** `16-bit 44.1kHz` → `24-bit 48kHz Master`
-            - **Đại tu giao diện Soft Glass / Liquid Glass (phong cách iOS 26)**:
-              - Nền tối chiều sâu dịu mắt với ánh sáng tán xạ mềm
-              - Vật liệu kính mờ nổi khối có viền sáng tinh tế (specular sheen)
-              - **Thanh điều hướng nổi dạng viên thuốc** + màn hình mở đầu tối giản không rối mắt
-              - Hợp nhất **Video + Timeline** trong 1 thẻ kính liền mạch, dọn gọn chữ thừa ở bảng chỉnh 4 tab
-            - Giữ trọn toàn bộ sức mạnh v2.2/v2.1: **Xem trọn video & chỉnh Realtime 0ms**, **Gốc | Studio tức thì**, **Video Sóng Âm 9:16**, **Lưu Thư viện 1 chạm**, **Preset cá nhân**, **Dọn Cache**, **APK ARM64 siêu gọn (~59 MB)**!
+            ### Điểm mới nổi bật ở bản v2.4
+            - **Chọn tỉ lệ khung hình khi xuất video (`Gốc / 9:16 / 16:9 / 1:1 / 4:5 / 3:4`)** cho cả **MP4 Video** và **Video Sóng Âm**:
+              - 3 kiểu lấp khung chuyên nghiệp: **Lấp đầy (Crop)**, **Nền mờ (Blur Fill)** và **Viền đen (Fit/Pad)**
+              - Đồng bộ trực tiếp giữa bảng chỉnh Studio, khung xem trước và hộp thoại Xuất file
+            - **Thêm chữ tiếng Việt nhiều lớp (`libass`, tối đa 12 lớp)** trên cả **MP4 Video** và **Video Sóng Âm**:
+              - Kéo thả trực tiếp trên khung video, căn nhanh Trên / Giữa / Dưới
+              - 5 kiểu chữ sẵn (*Cơ bản, Nền kính, Karaoke, Điện ảnh, Nổi bật*), chỉnh cỡ chữ, màu chữ, màu nền, đậm/nghiêng, hiệu ứng mờ dần
+              - Hẹn giờ hiện/ẩn từng lớp chữ theo giây (có nút **Lấy giây hiện tại**)
+            - **Chỉnh tốc độ video (`0.5× – 2.0×`)** kèm nút **Giữ cao độ giọng** (hoặc chế độ Slowed / Nightcore) đồng bộ cả lúc xem trước lẫn khi xuất MP4/Visualizer
+            - **Bộ lọc màu & chỉnh thông số 100% LGPLv3 Offline trên Android**:
+              - 8 bộ lọc sẵn: *Gốc, Sống động, Ấm áp, Mát lạnh, Điện ảnh, Cổ điển, Đen trắng, Mờ phim*
+              - 6 thanh trượt chi tiết: **Độ sáng, Tương phản, Bão hòa, Nhiệt độ màu, Độ nét, Viền tối (Vignette)**
+              - Nút **Màu & Chữ thật (FFmpeg)** kết xuất tức thì 1 khung hình chuẩn màu & chữ ngay trên máy để kiểm tra trước khi xuất
+            - **Giao diện Soft Glass `Giọng hát | Video`**, giữ nguyên toàn bộ sức mạnh v2.3/v2.2/v2.1: xuất đa chất lượng, xem trọn video realtime 0ms, lưu Thư viện 1 chạm, Preset cá nhân, APK ARM64 siêu gọn!
           files: ${{ steps.apk.outputs.apk_name }}
           draft: false
           prerelease: false

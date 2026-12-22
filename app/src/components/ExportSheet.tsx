@@ -15,11 +15,21 @@ import {
   getExportQualitySummary,
 } from '../constants/exportQuality';
 import {
+  ASPECT_RATIO_OPTIONS,
+  FIT_MODE_OPTIONS,
+  formatSpeed,
+  getVideoFilterPreset,
+  hasActiveColorEdits,
+} from '../constants/videoEdit';
+import {
   ExportQuality,
   OutputFormat,
   ProcessingProgress,
   RenderResponse,
   SelectedMedia,
+  VideoAspectRatio,
+  VideoEditParams,
+  VideoFitMode,
   VisualizerStyle,
 } from '../types/studio';
 import { formatBytes } from '../utils/format';
@@ -35,6 +45,7 @@ interface ExportSheetProps {
   trimEndSec: number;
   outputFormat: OutputFormat;
   exportQuality: ExportQuality;
+  videoParams: VideoEditParams;
   visualizerStyle: VisualizerStyle;
   visualizerBgImage: SelectedMedia | null;
   rendering: boolean;
@@ -43,6 +54,8 @@ interface ExportSheetProps {
   errorMsg: string | null;
   onSelectFormat: (fmt: OutputFormat) => void;
   onSelectQuality: (q: ExportQuality) => void;
+  onChangeAspectRatio: (r: VideoAspectRatio) => void;
+  onChangeFitMode: (m: VideoFitMode) => void;
   onSelectVisualizerStyle: (style: VisualizerStyle) => void;
   onPickVisualizerBg: () => void;
   onClearVisualizerBg: () => void;
@@ -59,6 +72,7 @@ export function ExportSheet({
   trimEndSec,
   outputFormat,
   exportQuality,
+  videoParams,
   visualizerStyle,
   visualizerBgImage,
   rendering,
@@ -67,6 +81,8 @@ export function ExportSheet({
   errorMsg,
   onSelectFormat,
   onSelectQuality,
+  onChangeAspectRatio,
+  onChangeFitMode,
   onSelectVisualizerStyle,
   onPickVisualizerBg,
   onClearVisualizerBg,
@@ -91,6 +107,14 @@ export function ExportSheet({
   ];
 
   const isViz = outputFormat === 'visualizer';
+  const isMp4 = outputFormat === 'mp4';
+  const showRatioPicker = isMp4 || isViz;
+  const effVizRatio: VideoAspectRatio =
+    videoParams.aspectRatio === 'original' ? '9:16' : videoParams.aspectRatio;
+  const ratioOptions = isViz
+    ? ASPECT_RATIO_OPTIONS.filter((o) => o.id !== 'original')
+    : ASPECT_RATIO_OPTIONS;
+
   const effectiveDuration =
     trimEndSec > trimStartSec
       ? trimEndSec - trimStartSec
@@ -98,8 +122,31 @@ export function ExportSheet({
   const qualitySummary = getExportQualitySummary(
     outputFormat,
     exportQuality,
-    effectiveDuration
+    effectiveDuration,
+    {
+      aspectRatio: isViz ? effVizRatio : videoParams.aspectRatio,
+      speed: videoParams.speed,
+    }
   );
+
+  // Build concise summary pill for active speed / color / text edits
+  const editParts: string[] = [];
+  if (isMp4 && Math.abs(videoParams.speed - 1) >= 0.01) {
+    editParts.push(`Tốc độ ${formatSpeed(videoParams.speed)}`);
+  }
+  if (isMp4 && hasActiveColorEdits(videoParams)) {
+    if (videoParams.filterPreset !== 'none') {
+      editParts.push(`Lọc ${getVideoFilterPreset(videoParams.filterPreset).label}`);
+    } else {
+      editParts.push('Đã chỉnh màu');
+    }
+  }
+  const activeTextCount = (videoParams.textLayers || []).filter(
+    (l) => l.text.trim().length > 0
+  ).length;
+  if ((isMp4 || isViz) && activeTextCount > 0) {
+    editParts.push(`${activeTextCount} lớp chữ`);
+  }
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
@@ -164,6 +211,72 @@ export function ExportSheet({
                   })}
                 </View>
 
+                {showRatioPicker ? (
+                  <>
+                    <Text style={styles.sectionLabel}>Tỉ lệ khung hình</Text>
+                    <View style={styles.ratioRow}>
+                      {ratioOptions.map((opt) => {
+                        const active = isViz
+                          ? effVizRatio === opt.id
+                          : videoParams.aspectRatio === opt.id;
+                        return (
+                          <Pressable
+                            key={opt.id}
+                            disabled={rendering}
+                            onPress={() => onChangeAspectRatio(opt.id)}
+                            style={[
+                              styles.ratioPill,
+                              active && styles.ratioPillActive,
+                              rendering && { opacity: 0.6 },
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.ratioPillText,
+                                active && styles.ratioPillTextActive,
+                              ]}
+                            >
+                              {opt.label}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+
+                    {isMp4 && videoParams.aspectRatio !== 'original' ? (
+                      <>
+                        <Text style={styles.sectionLabel}>Kiểu khung hình</Text>
+                        <View style={styles.qualitySegment}>
+                          {FIT_MODE_OPTIONS.map((opt) => {
+                            const active = videoParams.fitMode === opt.id;
+                            return (
+                              <Pressable
+                                key={opt.id}
+                                disabled={rendering}
+                                onPress={() => onChangeFitMode(opt.id)}
+                                style={[
+                                  styles.qualityBtn,
+                                  active && styles.qualityBtnActive,
+                                  rendering && { opacity: 0.6 },
+                                ]}
+                              >
+                                <Text
+                                  style={[
+                                    styles.qualityText,
+                                    active && styles.qualityTextActive,
+                                  ]}
+                                >
+                                  {opt.label}
+                                </Text>
+                              </Pressable>
+                            );
+                          })}
+                        </View>
+                      </>
+                    ) : null}
+                  </>
+                ) : null}
+
                 <Text style={styles.sectionLabel}>Chất lượng xuất</Text>
                 <View style={styles.qualitySegment}>
                   {EXPORT_QUALITY_OPTIONS.map((opt) => {
@@ -204,9 +317,20 @@ export function ExportSheet({
                   ) : null}
                 </View>
 
+                {editParts.length > 0 ? (
+                  <View style={styles.editSummaryPill}>
+                    <Ionicons name="sparkles-outline" size={14} color={COLORS.accent} />
+                    <Text style={styles.editSummaryText} numberOfLines={1}>
+                      {editParts.join(' · ')}
+                    </Text>
+                  </View>
+                ) : null}
+
                 {isViz ? (
                   <View style={styles.vizCard}>
-                    <Text style={styles.vizTitle}>Tùy chọn Video Sóng Âm 9:16</Text>
+                    <Text style={styles.vizTitle}>
+                      {`Tùy chọn Video Sóng Âm ${effVizRatio}`}
+                    </Text>
 
                     <View style={styles.styleRow}>
                       {(
@@ -293,7 +417,7 @@ export function ExportSheet({
                     progress={renderProgress}
                     fallbackLabel={
                       isViz
-                        ? 'Đang dựng Video Sóng Âm 9:16...'
+                        ? `Đang dựng Video Sóng Âm ${effVizRatio}...`
                         : `Đang xuất ${outputFormat.toUpperCase()}...`
                     }
                     onCancel={onCancelRender}
@@ -313,7 +437,7 @@ export function ExportSheet({
                     />
                     <Text style={styles.renderBtnText}>
                       {isViz
-                        ? 'Tạo Video Sóng Âm'
+                        ? `Tạo Video Sóng Âm ${effVizRatio}`
                         : `Xuất ${outputFormat.toUpperCase()} ngay`}
                     </Text>
                   </Pressable>
@@ -399,7 +523,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 10,
-    marginBottom: 16,
+    marginBottom: 14,
   },
   formatBtn: {
     flexGrow: 1,
@@ -426,6 +550,38 @@ const styles = StyleSheet.create({
   },
   formatTextActive: {
     color: COLORS.label,
+  },
+  ratioRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginBottom: 12,
+  },
+  ratioPill: {
+    flexGrow: 1,
+    flexBasis: '14%',
+    minHeight: 38,
+    borderRadius: RADIUS.pill,
+    backgroundColor: COLORS.glassPill,
+    borderWidth: 1,
+    borderColor: COLORS.hairline,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 8,
+  },
+  ratioPillActive: {
+    backgroundColor: COLORS.accentSoft,
+    borderColor: COLORS.accentBorder,
+  },
+  ratioPillText: {
+    ...TYPE.caption,
+    ...TYPE.mono,
+    color: COLORS.labelSecondary,
+    fontWeight: '600',
+  },
+  ratioPillTextActive: {
+    color: COLORS.label,
+    fontWeight: '700',
   },
   qualitySegment: {
     flexDirection: 'row',
@@ -468,7 +624,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255, 255, 255, 0.05)',
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: COLORS.hairline,
-    marginBottom: 16,
+    marginBottom: 10,
     ...SQUIRCLE,
   },
   specMono: {
@@ -482,6 +638,25 @@ const styles = StyleSheet.create({
     ...TYPE.mono,
     color: COLORS.accent,
     fontWeight: '700',
+  },
+  editSummaryPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: RADIUS.control,
+    backgroundColor: COLORS.accentSoft,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.accentBorder,
+    marginBottom: 14,
+    ...SQUIRCLE,
+  },
+  editSummaryText: {
+    ...TYPE.caption,
+    color: COLORS.label,
+    fontWeight: '600',
+    flex: 1,
   },
   vizCard: {
     backgroundColor: 'rgba(255, 255, 255, 0.05)',

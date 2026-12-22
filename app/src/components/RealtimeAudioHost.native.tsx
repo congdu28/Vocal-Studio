@@ -95,6 +95,7 @@ export const RealtimeAudioHost = forwardRef<RealtimeAudioHandle, RealtimeAudioHo
       setParams: (params) => sendCmd({ type: 'params', params }),
       setMonitorMode: (mode) => sendCmd({ type: 'monitor', mode }),
       setTrim: (startSec, endSec) => sendCmd({ type: 'trim', startSec, endSec }),
+      setPlaybackRate: (rate) => sendCmd({ type: 'rate', rate }),
     }));
 
     const handleMessage = (event: { nativeEvent: { data: string } }) => {

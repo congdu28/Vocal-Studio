@@ -9,6 +9,7 @@ import {
   SelectedMedia,
   SeparateResponse,
   StudioParams,
+  VideoFramePreviewResponse,
   VisualizerStyle,
 } from '../types/studio';
 
@@ -98,12 +99,25 @@ export async function localPrepareRealtimeAudio(_options: {
   media: SelectedMedia;
   pitchSemitones?: number;
   isolateVocal?: boolean;
+  speed?: number;
+  preservePitch?: boolean;
   onProgress?: (p: ProcessingProgress) => void;
   onCancelReady?: (cancelFn: () => void) => void;
 }): Promise<PrepareRealtimeAudioResult> {
   unsupported();
 }
 
-export async function localPrepareBeatAudio(_beat: SelectedMedia): Promise<string> {
+export async function localPrepareBeatAudio(
+  _beat: SelectedMedia,
+  _options?: { speed?: number; preservePitch?: boolean }
+): Promise<string> {
+  unsupported();
+}
+
+export async function localPreviewFrame(_options: {
+  media: SelectedMedia;
+  params: StudioParams;
+  timeSec: number;
+}): Promise<VideoFramePreviewResponse> {
   unsupported();
 }

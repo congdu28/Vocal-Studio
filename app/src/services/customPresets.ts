@@ -39,7 +39,7 @@ export async function saveCustomPreset(
 ): Promise<{ preset: StudioPreset; presets: StudioPreset[] }> {
   const cleanName = name.trim().slice(0, 28) || 'Preset của tôi';
   const existing = await loadCustomPresets();
-  const { presetId: _pid, trimStart: _ts, trimEnd: _te, ...rest } = params;
+  const { presetId: _pid, trimStart: _ts, trimEnd: _te, video: _vid, ...rest } = params;
 
   const newPreset: StudioPreset = {
     id: `custom_${Date.now().toString(36)}`,
