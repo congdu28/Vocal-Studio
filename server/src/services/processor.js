@@ -4,7 +4,16 @@ const path = require('path');
 const { v4: uuidv4 } = require('uuid');
 const ffmpegPath = require('ffmpeg-static');
 const ffprobeStatic = require('ffprobe-static');
-const { buildVocalFilterGraph, normalizeParams } = require('../dsp/filterChain');
+const {
+  buildVocalFilterGraph,
+  buildDspSeparationFilters,
+  normalizeParams,
+} = require('../dsp/filterChain');
+const {
+  getAiCapabilities,
+  runDemucsSeparation,
+  runDeepFilter,
+} = require('./aiEngine');
 
 const ffprobePath = ffprobeStatic.path;
 const TMP_DIR = path.resolve(__dirname, '../../tmp');
@@ -88,6 +97,142 @@ function cleanupOldFiles(maxAgeMs = 2 * 60 * 60 * 1000) {
   }
 }
 
+function safeUnlink(filePath) {
+  if (!filePath) return;
+  try {
+    if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+  } catch {
+    // ignore
+  }
+}
+
+function safeRmDir(dirPath) {
+  if (!dirPath) return;
+  try {
+    if (fs.existsSync(dirPath)) fs.rmSync(dirPath, { recursive: true, force: true });
+  } catch {
+    // ignore
+  }
+}
+
+/**
+ * Tách giọng hát và nhạc nền/beat (dùng AI Demucs nếu máy có cài, ngược lại dùng Smart Studio DSP).
+ */
+async function separateVocalAndBeat({ inputPath, outputFormat = 'mp3' }) {
+  ensureTmpDir();
+  const probe = await probeMedia(inputPath);
+  if (!probe.hasAudio) {
+    throw new Error('File không có kênh âm thanh để tách giọng.');
+  }
+
+  const id = uuidv4().slice(0, 12);
+  const ext = outputFormat === 'wav' ? 'wav' : 'mp3';
+  const vocalFilename = `separated_vocal_${id}.${ext}`;
+  const beatFilename = `separated_beat_${id}.${ext}`;
+  const vocalOutPath = path.join(TMP_DIR, vocalFilename);
+  const beatOutPath = path.join(TMP_DIR, beatFilename);
+
+  const codecArgs = ext === 'wav'
+    ? ['-c:a', 'pcm_s16le', '-ar', '44100', '-ac', '2']
+    : ['-c:a', 'libmp3lame', '-b:a', '256k', '-ar', '44100', '-ac', '2'];
+
+  const caps = getAiCapabilities();
+  let engine = 'dsp-smart';
+  let workDir = null;
+
+  try {
+    if (caps.vocalSeparation === 'demucs') {
+      workDir = path.join(TMP_DIR, `demucs_${id}`);
+      try {
+        const demucsOut = await runDemucsSeparation(inputPath, workDir);
+        await runCommand(ffmpegPath, ['-y', '-i', demucsOut.vocalPath, ...codecArgs, vocalOutPath], 'ffmpeg-vocal-encode');
+        await runCommand(ffmpegPath, ['-y', '-i', demucsOut.beatPath, ...codecArgs, beatOutPath], 'ffmpeg-beat-encode');
+        engine = 'demucs';
+      } catch (err) {
+        console.warn('[AI Demucs fallback to DSP]', err.message);
+      }
+    }
+
+    if (engine !== 'demucs') {
+      const { vocalFilter, beatFilterComplex, beatOutLabel } = buildDspSeparationFilters();
+      await runCommand(
+        ffmpegPath,
+        ['-y', '-i', inputPath, '-vn', '-af', vocalFilter, ...codecArgs, vocalOutPath],
+        'ffmpeg-sep-vocal'
+      );
+      await runCommand(
+        ffmpegPath,
+        ['-y', '-i', inputPath, '-vn', '-filter_complex', beatFilterComplex, '-map', `[${beatOutLabel}]`, ...codecArgs, beatOutPath],
+        'ffmpeg-sep-beat'
+      );
+      engine = 'dsp-smart';
+    }
+  } finally {
+    if (workDir) safeRmDir(workDir);
+  }
+
+  const vocalStat = fs.statSync(vocalOutPath);
+  const beatStat = fs.statSync(beatOutPath);
+
+  return {
+    vocalFilename,
+    beatFilename,
+    engine,
+    duration: probe.duration,
+    vocalSizeBytes: vocalStat.size,
+    beatSizeBytes: beatStat.size,
+    format: ext,
+    mimeType: ext === 'wav' ? 'audio/wav' : 'audio/mpeg',
+  };
+}
+
+/**
+ * Chuẩn bị nguồn vocal/beat nếu bật chế độ isolateVocal hoặc DeepFilterNet.
+ */
+async function maybePrepareIsolatedTracks({ inputPath, beatPath, params }) {
+  const cleanupPaths = [];
+  let effectiveVocalAudioPath = inputPath;
+  let effectiveBeatPath = beatPath;
+  let usedAiVocal = false;
+
+  if (params.isolateVocal && !beatPath) {
+    const sep = await separateVocalAndBeat({ inputPath, outputFormat: 'wav' });
+    effectiveVocalAudioPath = path.join(TMP_DIR, sep.vocalFilename);
+    effectiveBeatPath = path.join(TMP_DIR, sep.beatFilename);
+    cleanupPaths.push(effectiveVocalAudioPath, effectiveBeatPath);
+    usedAiVocal = true;
+  }
+
+  const caps = getAiCapabilities();
+  if (caps.deepDereverb === 'deepfilter' && params.dereverb >= 50) {
+    const dfDir = path.join(TMP_DIR, `df_${uuidv4().slice(0, 8)}`);
+    try {
+      const cleaned = await runDeepFilter(effectiveVocalAudioPath, dfDir);
+      effectiveVocalAudioPath = cleaned;
+      cleanupPaths.push(dfDir);
+    } catch (err) {
+      console.warn('[DeepFilter fallback to DSP]', err.message);
+      safeRmDir(dfDir);
+    }
+  }
+
+  return { effectiveVocalAudioPath, effectiveBeatPath, usedAiVocal, cleanupPaths };
+}
+
+function cleanupPathsList(paths) {
+  for (const p of paths) {
+    try {
+      if (fs.existsSync(p)) {
+        const stat = fs.statSync(p);
+        if (stat.isDirectory()) safeRmDir(p);
+        else safeUnlink(p);
+      }
+    } catch {
+      // ignore
+    }
+  }
+}
+
 async function renderPreview({
   inputPath,
   beatPath = null,
@@ -112,7 +257,6 @@ async function renderPreview({
   const beforePath = path.join(TMP_DIR, beforeFilename);
   const afterPath = path.join(TMP_DIR, afterFilename);
 
-  // 1. Xuất bản gốc (Before) cùng đoạn cắt để so sánh chuẩn xác
   const beforeArgs = [
     '-y',
     '-ss', start.toFixed(2),
@@ -125,32 +269,36 @@ async function renderPreview({
     '-ac', '2',
     beforePath,
   ];
-
-  // 2. Xuất bản đã xử lý Studio (After)
-  const { filterComplex, outputLabel } = buildVocalFilterGraph(params, {
-    hasBeat: Boolean(beatPath),
-    forPreview: true,
-    trimStart: start,
-    trimDuration: duration,
-  });
-
-  const afterArgs = ['-y', '-i', inputPath];
-  if (beatPath) {
-    afterArgs.push('-i', beatPath);
-  }
-  afterArgs.push(
-    '-filter_complex', filterComplex,
-    '-map', `[${outputLabel}]`,
-    '-vn',
-    '-c:a', 'libmp3lame',
-    '-b:a', '192k',
-    '-ar', '44100',
-    '-ac', '2',
-    afterPath
-  );
-
   await runCommand(ffmpegPath, beforeArgs, 'ffmpeg-before');
-  await runCommand(ffmpegPath, afterArgs, 'ffmpeg-after');
+
+  const prepared = await maybePrepareIsolatedTracks({ inputPath, beatPath, params });
+  try {
+    const { filterComplex, outputLabel } = buildVocalFilterGraph(params, {
+      hasBeat: Boolean(prepared.effectiveBeatPath),
+      forPreview: true,
+      trimStart: start,
+      trimDuration: duration,
+    });
+
+    const afterArgs = ['-y', '-i', prepared.effectiveVocalAudioPath];
+    if (prepared.effectiveBeatPath) {
+      afterArgs.push('-i', prepared.effectiveBeatPath);
+    }
+    afterArgs.push(
+      '-filter_complex', filterComplex,
+      '-map', `[${outputLabel}]`,
+      '-vn',
+      '-c:a', 'libmp3lame',
+      '-b:a', '192k',
+      '-ar', '44100',
+      '-ac', '2',
+      afterPath
+    );
+
+    await runCommand(ffmpegPath, afterArgs, 'ffmpeg-after');
+  } finally {
+    cleanupPathsList(prepared.cleanupPaths);
+  }
 
   return {
     beforeFilename,
@@ -192,90 +340,104 @@ async function renderFull({
   const filename = `vocal_studio_${params.presetId}_${id}.${ext}`;
   const outPath = path.join(TMP_DIR, filename);
 
-  const { filterComplex, outputLabel } = buildVocalFilterGraph(params, {
-    hasBeat: Boolean(beatPath),
-    forPreview: false,
-    trimStart: hasTrim ? trimStart : 0,
-    trimDuration: hasTrim ? trimDuration : 0,
-  });
+  const prepared = await maybePrepareIsolatedTracks({ inputPath, beatPath, params });
+  try {
+    const args = ['-y'];
 
-  const args = ['-y'];
+    if (canOutputVideo) {
+      const separateAudioInput = prepared.effectiveVocalAudioPath !== inputPath;
 
-  if (canOutputVideo) {
-    if (hasTrim) {
-      args.push('-ss', trimStart.toFixed(2));
-      if (trimDuration > 0) {
-        args.push('-t', trimDuration.toFixed(2));
+      if (!separateAudioInput) {
+        if (hasTrim) {
+          args.push('-ss', trimStart.toFixed(2));
+          if (trimDuration > 0) args.push('-t', trimDuration.toFixed(2));
+        }
+        args.push('-i', inputPath);
+        if (prepared.effectiveBeatPath) {
+          args.push('-i', prepared.effectiveBeatPath);
+        }
+
+        const videoFilterResult = buildVocalFilterGraph(params, {
+          hasBeat: Boolean(prepared.effectiveBeatPath),
+          forPreview: false,
+          skipInputTrimForVocal: hasTrim,
+          trimStart: hasTrim ? trimStart : 0,
+          trimDuration: hasTrim && trimDuration > 0 ? trimDuration : 0,
+        });
+
+        args.push(
+          '-filter_complex', videoFilterResult.filterComplex,
+          '-map', '0:v:0',
+          '-map', `[${videoFilterResult.outputLabel}]`
+        );
+      } else {
+        // Video từ input[0], vocal tách riêng từ input[1], beat từ input[2]
+        const tempAudioOut = path.join(TMP_DIR, `mixed_audio_${id}.wav`);
+        prepared.cleanupPaths.push(tempAudioOut);
+
+        const audioFilterResult = buildVocalFilterGraph(params, {
+          hasBeat: Boolean(prepared.effectiveBeatPath),
+          forPreview: false,
+          trimStart: hasTrim ? trimStart : 0,
+          trimDuration: hasTrim && trimDuration > 0 ? trimDuration : 0,
+        });
+        const audioArgs = ['-y', '-i', prepared.effectiveVocalAudioPath];
+        if (prepared.effectiveBeatPath) audioArgs.push('-i', prepared.effectiveBeatPath);
+        audioArgs.push(
+          '-filter_complex', audioFilterResult.filterComplex,
+          '-map', `[${audioFilterResult.outputLabel}]`,
+          '-c:a', 'pcm_s16le',
+          '-ar', '44100',
+          '-ac', '2',
+          tempAudioOut
+        );
+        await runCommand(ffmpegPath, audioArgs, 'ffmpeg-isolated-mix');
+
+        if (hasTrim) {
+          args.push('-ss', trimStart.toFixed(2));
+          if (trimDuration > 0) args.push('-t', trimDuration.toFixed(2));
+        }
+        args.push('-i', inputPath, '-i', tempAudioOut, '-map', '0:v:0', '-map', '1:a:0');
+      }
+
+      if (hasTrim) {
+        args.push('-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p');
+      } else {
+        args.push('-c:v', 'copy');
+      }
+
+      args.push(
+        '-c:a', 'aac',
+        '-b:a', '256k',
+        '-ar', '44100',
+        '-movflags', '+faststart',
+        '-shortest',
+        outPath
+      );
+    } else {
+      const { filterComplex, outputLabel } = buildVocalFilterGraph(params, {
+        hasBeat: Boolean(prepared.effectiveBeatPath),
+        forPreview: false,
+        trimStart: hasTrim ? trimStart : 0,
+        trimDuration: hasTrim && trimDuration > 0 ? trimDuration : 0,
+      });
+
+      args.push('-i', prepared.effectiveVocalAudioPath);
+      if (prepared.effectiveBeatPath) {
+        args.push('-i', prepared.effectiveBeatPath);
+      }
+      args.push('-filter_complex', filterComplex, '-map', `[${outputLabel}]`, '-vn');
+      if (finalFormat === 'wav') {
+        args.push('-c:a', 'pcm_s16le', '-ar', '44100', '-ac', '2', outPath);
+      } else {
+        args.push('-c:a', 'libmp3lame', '-b:a', '320k', '-ar', '44100', '-ac', '2', outPath);
       }
     }
-    args.push('-i', inputPath);
-    if (beatPath) {
-      args.push('-i', beatPath);
-    }
 
-    // Lưu ý: nếu đã -ss/-t ở input[0] thì audio filter graph KHÔNG trim lại vocal ở 0:a,
-    // nên ta xây filter graph với trimStart=0 khi video đã seek ở input.
-    const videoFilterResult = hasTrim
-      ? buildVocalFilterGraph(params, {
-          hasBeat: Boolean(beatPath),
-          forPreview: false,
-          trimStart: 0,
-          trimDuration: trimDuration > 0 ? trimDuration : 0,
-        })
-      : { filterComplex, outputLabel };
-
-    // Nếu có beat + trimStart > 0, cần trim beat đúng vị trí nếu không beat bị lệch
-    let finalFilter = videoFilterResult.filterComplex;
-    if (beatPath && hasTrim && trimStart > 0) {
-      finalFilter = finalFilter.replace(
-        '[1:a]',
-        `[1:a]atrim=start=${trimStart.toFixed(2)}${trimDuration > 0 ? `:duration=${trimDuration.toFixed(2)}` : ''},asetpts=PTS-STARTPTS,`
-      );
-    }
-
-    args.push(
-      '-filter_complex', finalFilter,
-      '-map', '0:v:0',
-      '-map', `[${videoFilterResult.outputLabel}]`
-    );
-
-    if (hasTrim) {
-      args.push(
-        '-c:v', 'libx264',
-        '-preset', 'veryfast',
-        '-crf', '20',
-        '-pix_fmt', 'yuv420p'
-      );
-    } else {
-      args.push('-c:v', 'copy');
-    }
-
-    args.push(
-      '-c:a', 'aac',
-      '-b:a', '256k',
-      '-ar', '44100',
-      '-movflags', '+faststart',
-      '-shortest',
-      outPath
-    );
-  } else {
-    args.push('-i', inputPath);
-    if (beatPath) {
-      args.push('-i', beatPath);
-    }
-    args.push(
-      '-filter_complex', filterComplex,
-      '-map', `[${outputLabel}]`,
-      '-vn'
-    );
-    if (finalFormat === 'wav') {
-      args.push('-c:a', 'pcm_s16le', '-ar', '44100', '-ac', '2', outPath);
-    } else {
-      args.push('-c:a', 'libmp3lame', '-b:a', '320k', '-ar', '44100', '-ac', '2', outPath);
-    }
+    await runCommand(ffmpegPath, args, 'ffmpeg-render');
+  } finally {
+    cleanupPathsList(prepared.cleanupPaths);
   }
-
-  await runCommand(ffmpegPath, args, 'ffmpeg-render');
 
   const stat = fs.statSync(outPath);
   const outProbe = await probeMedia(outPath);
@@ -302,20 +464,12 @@ function getTempFilePath(filename) {
   return path.join(TMP_DIR, safeName);
 }
 
-function safeUnlink(filePath) {
-  if (!filePath) return;
-  try {
-    if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
-  } catch {
-    // ignore
-  }
-}
-
 module.exports = {
   TMP_DIR,
   ensureTmpDir,
   cleanupOldFiles,
   probeMedia,
+  separateVocalAndBeat,
   renderPreview,
   renderFull,
   getTempFilePath,

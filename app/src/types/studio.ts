@@ -1,9 +1,12 @@
-export type StudioMode = 'single' | 'mix';
+export type StudioMode = 'single' | 'mix' | 'record' | 'separate';
 export type OutputFormat = 'mp4' | 'mp3' | 'wav';
 
 export interface StudioParams {
   presetId: string;
   denoise: number;       // 0 .. 100
+  dereverb: number;      // 0 .. 100 (khử vang phòng sâu)
+  declip: boolean;       // phục hồi tiếng vỡ / lép bép
+  isolateVocal: boolean; // tách giọng trước khi chỉnh (khi hát chung loa)
   warmth: number;        // -100 .. 100
   brightness: number;    // -100 .. 100
   deess: boolean;
@@ -34,7 +37,6 @@ export interface SelectedMedia {
   size?: number;
   isVideo: boolean;
   durationSec?: number;
-  // Trên Web có thể giữ thẳng đối tượng File để FormData upload chuẩn xác
   webFile?: File;
 }
 
@@ -46,6 +48,19 @@ export interface ProbeInfo {
   height: number;
   audioCodec: string | null;
   videoCodec: string | null;
+}
+
+export interface AiCapabilities {
+  vocalSeparation: 'demucs' | 'dsp-smart';
+  deepDereverb: 'deepfilter' | 'dsp-deep';
+}
+
+export interface HealthResponse {
+  ok: boolean;
+  name: string;
+  version: string;
+  ffmpeg: boolean;
+  aiCapabilities?: AiCapabilities;
 }
 
 export interface PreviewResponse {
@@ -67,9 +82,27 @@ export interface RenderResponse {
   format: OutputFormat;
 }
 
-export interface HealthResponse {
-  ok: boolean;
-  name: string;
-  version: string;
-  ffmpeg: boolean;
+export interface SeparateResponse {
+  vocalUrl: string;
+  beatUrl: string;
+  vocalFilename: string;
+  beatFilename: string;
+  engine: 'demucs' | 'dsp-smart';
+  duration: number;
+  vocalSizeBytes: number;
+  beatSizeBytes: number;
+  format: 'mp3' | 'wav';
+  mimeType: string;
+}
+
+export interface ReleaseInfo {
+  currentVersion: string;
+  latestVersion: string;
+  hasUpdate: boolean;
+  releaseName: string;
+  body: string;
+  htmlUrl: string;
+  apkUrl: string | null;
+  apkName: string | null;
+  apkSize: number;
 }

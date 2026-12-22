@@ -4,10 +4,12 @@ const path = require('path');
 const fs = require('fs');
 const { v4: uuidv4 } = require('uuid');
 const { PRESETS } = require('../dsp/filterChain');
+const { getAiCapabilities } = require('../services/aiEngine');
 const {
   TMP_DIR,
   ensureTmpDir,
   probeMedia,
+  separateVocalAndBeat,
   renderPreview,
   renderFull,
   getTempFilePath,
@@ -43,7 +45,7 @@ function getServerVersion() {
     const parts = (pkg.version || '1.0.0').split('.');
     return parts[2] === '0' ? `v${parts[0]}.${parts[1]}` : `v${pkg.version}`;
   } catch {
-    return 'v1.0';
+    return 'v1.1';
   }
 }
 
@@ -53,6 +55,7 @@ router.get('/health', (_req, res) => {
     name: 'Vocal Studio Engine',
     version: getServerVersion(),
     ffmpeg: true,
+    aiCapabilities: getAiCapabilities(),
   });
 });
 
@@ -70,6 +73,37 @@ router.post('/probe', upload.single('media'), async (req, res) => {
     return res.json({ probe });
   } catch (err) {
     return res.status(500).json({ error: err.message || 'Không đọc được thông tin file.' });
+  } finally {
+    safeUnlink(mediaFile.path);
+  }
+});
+
+router.post('/separate', upload.single('media'), async (req, res) => {
+  const mediaFile = req.file;
+  if (!mediaFile) {
+    return res.status(400).json({ error: 'Vui lòng chọn file nhạc hoặc video để tách giọng.' });
+  }
+  try {
+    const outputFormat = (req.body?.outputFormat || 'mp3').toLowerCase() === 'wav' ? 'wav' : 'mp3';
+    const result = await separateVocalAndBeat({
+      inputPath: mediaFile.path,
+      outputFormat,
+    });
+    return res.json({
+      vocalUrl: `/api/files/${result.vocalFilename}`,
+      beatUrl: `/api/files/${result.beatFilename}`,
+      vocalFilename: result.vocalFilename,
+      beatFilename: result.beatFilename,
+      engine: result.engine,
+      duration: result.duration,
+      vocalSizeBytes: result.vocalSizeBytes,
+      beatSizeBytes: result.beatSizeBytes,
+      format: result.format,
+      mimeType: result.mimeType,
+    });
+  } catch (err) {
+    console.error('[/api/separate error]', err);
+    return res.status(500).json({ error: err.message || 'Lỗi tách giọng / beat.' });
   } finally {
     safeUnlink(mediaFile.path);
   }

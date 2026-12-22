@@ -1,78 +1,76 @@
 # 🎤 Vocal Studio
 
-Ứng dụng tối ưu giọng hát karaoke chuẩn phòng thu cho **Android, iOS & Web**, hỗ trợ chỉnh sửa **cả video quay hát lẫn file ghi âm**, tích hợp ghép beat rời và căn nhịp tự động.
+Ứng dụng tối ưu giọng hát karaoke chuẩn phòng thu cho **Android, iOS & Web**, hỗ trợ **thu âm trực tiếp**, **tách giọng / beat AI**, **khử vang phòng sâu**, chỉnh sửa **cả video quay hát lẫn file ghi âm**, và **tự động cập nhật APK ngay trong app**.
 
 > **Mục tiêu:** Dùng cá nhân & chia sẻ cho bạn bè — **không cần duyệt CH Play / App Store**, xử lý miễn phí bằng **FFmpeg Studio Engine** chạy local trên máy tính.
 
 ---
 
-## ✨ Tính năng chính (v1.0)
+## ✨ Tính năng nổi bật (v1.1)
 
-- **2 chế độ làm việc:**
-  - **Sửa 1 File (Video / Ghi âm):** Tự tách âm thanh từ video để làm sạch & tối ưu, rồi ghép ngược lại vào video gốc (giữ nguyên độ nét).
+- **4 chế độ làm việc liền mạch:**
+  - **Sửa 1 File (Video / Ghi âm):** Tự tách âm thanh từ video để tối ưu, rồi ghép ngược lại vào video gốc (giữ nguyên độ nét). Có tùy chọn **Tách giọng trước khi chỉnh** khi quay hát chung với loa karaoke.
   - **Ghép Giọng + Beat:** Dành cho khi đeo tai nghe thu riêng giọng; có thanh **căn độ trễ (`Sync ms`)** và cân bằng âm lượng Giọng / Beat.
-- **5 Preset phòng thu 1 chạm:**
-  - *Ballad Ấm Áp*, *Bolero Ngọt Ngào*, *Acoustic Mộc*, *Pop / R&B Hiện Đại*, *Sân Khấu Live*.
-- **Chuỗi xử lý phòng thu (FFmpeg DSP):**
-  - Lọc ù nền (High-pass) & Khử ồn (Denoise)
-  - Làm dày giọng (Warmth) & Mở độ sáng / Air (Presence)
-  - Giảm tiếng xì chói `s/x` (De-esser)
-  - Nén đều giọng & chống vỡ tiếng (Compressor + Limiter)
-  - Studio Reverb & Echo/Delay
-  - Chuẩn hóa âm lượng mạng xã hội **`-14 LUFS`** (tối ưu TikTok, Reels, YouTube)
-  - Cắt nhanh đoạn đầu / cuối (Trim)
-- **Nghe thử 15 giây (Trước / Sau):** So sánh tức thì bản gốc thu bằng điện thoại và bản đã qua phòng thu ngay ở đoạn điệp khúc.
-- **Xuất file linh hoạt:** `MP4 Video`, `MP3 320k`, `WAV Studio` — tải về máy hoặc mở bảng chia sẻ thẳng sang Zalo / Facebook / TikTok.
+  - **Thu Âm Trực Tiếp:** Thu giọng ngay trong app, hỗ trợ **mở Beat hát theo (đeo tai nghe)**, **đếm ngược 3 giây**, nghe lại bản thu và 1 chạm **"Chỉnh Studio ngay"**.
+  - **Tách Giọng AI:** Tách bất kỳ bài hát / video nào thành 2 file riêng (**Giọng hát Vocal** & **Nhạc nền Beat**). Tự dùng **AI Demucs** nếu máy tính có cài Python Demucs, hoặc dùng **Smart Studio DSP** tức thì.
+- **Khử vang sâu & Làm sạch chuẩn phòng thu:**
+  - **Deep De-reverb:** Cắt cộng hưởng hộp phòng ngủ + downward expansion + gate mềm ép nhỏ đuôi vang thừa giữa các câu hát.
+  - **Deep Denoise:** Kết hợp `afftdn` + `anlmdn` giảm tiếng quạt, điều hòa, tiếng xì nền.
+  - **De-clip / De-click:** Phục hồi tiếng vỡ/lép bép khi hát cao quá gần mic điện thoại.
+  - **5 Preset 1 chạm:** *Ballad Ấm Áp*, *Bolero Ngọt Ngào*, *Acoustic Mộc*, *Pop / R&B Hiện Đại*, *Sân Khấu Live*.
+  - Chuẩn hóa âm lượng mạng xã hội **`-14 LUFS`** (TikTok, Reels, YouTube) & cắt đoạn nhanh (Trim).
+- **Cập nhật trực tiếp trong app (Android):**
+  - Tự động kiểm tra bản Release mới nhất trên GitHub khi mở app.
+  - Tải thẳng file `Vocal-Studio-vX.Y.apk` có thanh tiến trình và tự mở trình cài đặt Android.
+- **Nghe thử 15 giây (Trước / Sau)** & xuất `MP4 Video`, `MP3 320k`, `WAV Studio`.
 
 ---
 
-## 📲 Cài đặt ứng dụng Android (APK)
+## 📲 Cài đặt & Cập nhật ứng dụng Android (APK)
 
-1. Mở trang [**Releases**](https://github.com/congdu28/Vocal-Studio/releases) của repository.
-2. Tải file **`Vocal-Studio-vX.Y.apk`** của phiên bản mới nhất.
-3. Mở file APK trên điện thoại Android và cho phép cài đặt từ nguồn này.
+1. Lần đầu: mở trang [**Releases**](https://github.com/congdu28/Vocal-Studio/releases), tải file **`Vocal-Studio-v1.1.apk`** và cài đặt.
+2. Từ `v1.1` trở đi: khi có bản mới, app sẽ hiện thông báo ngay đầu màn hình — bấm **Cập nhật → Tải & Cài đặt ngay** để tự tải và cài đè bản mới.
 
 ---
 
 ## 🖥️ Chạy Bộ Xử Lý (Server) & Bản Web trên máy tính
 
-Yêu cầu: **Node.js 18+** (không cần cài FFmpeg riêng, đã tích hợp sẵn qua `ffmpeg-static`).
+Yêu cầu: **Node.js 18+** (đã tích hợp sẵn FFmpeg qua `ffmpeg-static`).
 
 ```bash
 # 1. Cài dependencies cho server & app
 npm run install:all
 
-# 2. Build bản Web (tùy chọn, để mở web trực tiếp trên trình duyệt)
+# 2. Build bản Web (tùy chọn, mở web trực tiếp trên trình duyệt)
 npm run build:web
 
 # 3. Khởi động Vocal Studio Server
 npm start
 ```
 
-Khi chạy thành công, terminal sẽ hiển thị:
-- Trên máy tính: `http://localhost:4000`
-- Trên điện thoại (cùng Wi-Fi): `http://192.168.x.x:4000`
-
-Mở app **Vocal Studio** trên điện thoại → chạm nút trạng thái **Server** ở góc phải → nhập địa chỉ `http://192.168.x.x:4000` → bấm **Kiểm tra kết nối**.
+### (Tuỳ chọn) Nâng cấp lên AI Python tách giọng & khử vang cao cấp hơn
+Server tự động phát hiện nếu máy bạn có cài:
+```bash
+pip install demucs          # AI tách giọng & beat chất lượng phòng thu
+pip install deepfilternet   # AI khử ồn & vang sâu
+```
+Nếu không cài Python, server vẫn hoạt động đầy đủ ngay lập tức bằng bộ **Smart Studio DSP**.
 
 ---
 
 ## 🚀 Quy trình nâng Version & tự động Release APK mới
 
-Mỗi khi cập nhật tính năng, chạy lệnh sau để nâng version đồng bộ (cập nhật `package.json`, `app.json`, tăng `versionCode`, và nhãn phiên bản trong app):
-
 ```bash
-# Ví dụ nâng lên v1.1
-npm run release:bump -- v1.1
+# Ví dụ nâng lên v1.2
+npm run release:bump -- v1.2
 
-# Commit, gắn tag và đẩy lên GitHub
 git add -A
-git commit -m "release: v1.1"
-git tag -a v1.1 -m "Vocal Studio v1.1"
+git commit -m "release: v1.2"
+git tag -a v1.2 -m "Vocal Studio v1.2"
 git push origin main --tags
 ```
 
-GitHub Actions (`.github/workflows/release-apk.yml`) sẽ tự động build file **`Vocal-Studio-v1.1.apk`** và đăng lên trang **GitHub Releases**.
+GitHub Actions sẽ tự động build **`Vocal-Studio-v1.2.apk`** và đăng lên GitHub Releases — mọi điện thoại đang cài app sẽ nhận thông báo cập nhật ngay!
 
 ---
 

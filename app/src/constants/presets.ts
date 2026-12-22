@@ -9,6 +9,9 @@ export const PRESETS: StudioPreset[] = [
     color: '#A78BFA',
     params: {
       denoise: 45,
+      dereverb: 40,
+      declip: true,
+      isolateVocal: false,
       warmth: 35,
       brightness: 15,
       deess: true,
@@ -29,6 +32,9 @@ export const PRESETS: StudioPreset[] = [
     color: '#F472B6',
     params: {
       denoise: 50,
+      dereverb: 45,
+      declip: true,
+      isolateVocal: false,
       warmth: 40,
       brightness: 25,
       deess: true,
@@ -49,6 +55,9 @@ export const PRESETS: StudioPreset[] = [
     color: '#34D399',
     params: {
       denoise: 35,
+      dereverb: 30,
+      declip: true,
+      isolateVocal: false,
       warmth: 18,
       brightness: 22,
       deess: true,
@@ -69,6 +78,9 @@ export const PRESETS: StudioPreset[] = [
     color: '#38BDF8',
     params: {
       denoise: 55,
+      dereverb: 50,
+      declip: true,
+      isolateVocal: false,
       warmth: 12,
       brightness: 45,
       deess: true,
@@ -89,6 +101,9 @@ export const PRESETS: StudioPreset[] = [
     color: '#FB923C',
     params: {
       denoise: 40,
+      dereverb: 20,
+      declip: true,
+      isolateVocal: false,
       warmth: 25,
       brightness: 20,
       deess: true,

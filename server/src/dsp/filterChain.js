@@ -7,6 +7,9 @@ const PRESETS = [
     color: '#A78BFA',
     params: {
       denoise: 45,
+      dereverb: 40,
+      declip: true,
+      isolateVocal: false,
       warmth: 35,
       brightness: 15,
       deess: true,
@@ -27,6 +30,9 @@ const PRESETS = [
     color: '#F472B6',
     params: {
       denoise: 50,
+      dereverb: 45,
+      declip: true,
+      isolateVocal: false,
       warmth: 40,
       brightness: 25,
       deess: true,
@@ -47,6 +53,9 @@ const PRESETS = [
     color: '#34D399',
     params: {
       denoise: 35,
+      dereverb: 30,
+      declip: true,
+      isolateVocal: false,
       warmth: 18,
       brightness: 22,
       deess: true,
@@ -67,6 +76,9 @@ const PRESETS = [
     color: '#38BDF8',
     params: {
       denoise: 55,
+      dereverb: 50,
+      declip: true,
+      isolateVocal: false,
       warmth: 12,
       brightness: 45,
       deess: true,
@@ -87,6 +99,9 @@ const PRESETS = [
     color: '#FB923C',
     params: {
       denoise: 40,
+      dereverb: 20,
+      declip: true,
+      isolateVocal: false,
       warmth: 25,
       brightness: 20,
       deess: true,
@@ -104,6 +119,9 @@ const PRESETS = [
 const DEFAULT_PARAMS = {
   presetId: 'ballad',
   denoise: 45,
+  dereverb: 40,
+  declip: true,
+  isolateVocal: false,
   warmth: 35,
   brightness: 15,
   deess: true,
@@ -150,6 +168,9 @@ function normalizeParams(raw = {}) {
   return {
     presetId: preset.id,
     denoise: clamp(input.denoise, 0, 100, base.denoise),
+    dereverb: clamp(input.dereverb, 0, 100, base.dereverb),
+    declip: normalizeBool(input.declip, base.declip),
+    isolateVocal: normalizeBool(input.isolateVocal, base.isolateVocal),
     warmth: clamp(input.warmth, -100, 100, base.warmth),
     brightness: clamp(input.brightness, -100, 100, base.brightness),
     deess: normalizeBool(input.deess, base.deess),
@@ -170,8 +191,40 @@ function fmt(num) {
 }
 
 /**
+ * Xây dựng filter_complex tách giọng (vocal) & nhạc nền (beat) bằng DSP Stereo Mid/Side.
+ * - Vocal: giữ tín hiệu trung tâm (L+R), lọc dải tần giọng hát (110Hz - 11.5kHz), khử ồn nhẹ & chặn đuôi nhạc phụ.
+ * - Beat: triệt tiêu kênh giữa (L-R / R-L) nhưng giữ lại dải bass sâu (< 160Hz) để beat vẫn đầy đặn.
+ */
+function buildDspSeparationFilters() {
+  const vocalFilter = [
+    'aresample=44100',
+    'aformat=sample_fmts=fltp:channel_layouts=stereo',
+    'pan=stereo|c0=0.5*c0+0.5*c1|c1=0.5*c0+0.5*c1',
+    'highpass=f=110',
+    'lowpass=f=11500',
+    'equalizer=f=2600:t=q:w=1.2:g=2.5',
+    'afftdn=nr=10:nf=-26:tn=1',
+    'agate=threshold=-38dB:ratio=2.0:attack=8:release=140:range=0.35',
+    'alimiter=limit=0.95',
+  ].join(',');
+
+  const beatFilterComplex = [
+    '[0:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,asplit=2[b_full][b_low_in]',
+    '[b_full]pan=stereo|c0=c0-c1|c1=c1-c0,highpass=f=150[b_side]',
+    '[b_low_in]lowpass=f=160,volume=0.85[b_low]',
+    '[b_side][b_low]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[b_out]',
+  ].join(';');
+
+  return {
+    vocalFilter,
+    beatFilterComplex,
+    beatOutLabel: 'b_out',
+  };
+}
+
+/**
  * Xây dựng filter_complex cho FFmpeg.
- * Trả về { filterComplex, outputLabel }.
+ * Trả về { filterComplex, outputLabel, params }.
  */
 function buildVocalFilterGraph(rawParams, options = {}) {
   const params = normalizeParams(rawParams);
@@ -180,45 +233,82 @@ function buildVocalFilterGraph(rawParams, options = {}) {
     forPreview = false,
     trimStart = 0,
     trimDuration = 0,
+    skipInputTrimForVocal = false,
   } = options;
 
   const filters = [];
 
-  // 0. Đảm bảo stereo 44.1kHz đồng nhất cho xử lý không gian
+  // 0. Đảm bảo stereo 44.1kHz đồng nhất
   const preFilters = ['aresample=44100', 'aformat=sample_fmts=fltp:channel_layouts=stereo'];
 
-  // Nếu cần cắt audio (khi render preview hoặc có trim trong filter graph)
-  if (trimStart > 0 && trimDuration > 0) {
-    preFilters.push(`atrim=start=${fmt(trimStart)}:duration=${fmt(trimDuration)}`);
-    preFilters.push('asetpts=PTS-STARTPTS');
-  } else if (trimStart > 0) {
-    preFilters.push(`atrim=start=${fmt(trimStart)}`);
-    preFilters.push('asetpts=PTS-STARTPTS');
-  } else if (trimDuration > 0) {
-    preFilters.push(`atrim=duration=${fmt(trimDuration)}`);
-    preFilters.push('asetpts=PTS-STARTPTS');
+  if (!skipInputTrimForVocal) {
+    if (trimStart > 0 && trimDuration > 0) {
+      preFilters.push(`atrim=start=${fmt(trimStart)}:duration=${fmt(trimDuration)}`);
+      preFilters.push('asetpts=PTS-STARTPTS');
+    } else if (trimStart > 0) {
+      preFilters.push(`atrim=start=${fmt(trimStart)}`);
+      preFilters.push('asetpts=PTS-STARTPTS');
+    } else if (trimDuration > 0) {
+      preFilters.push(`atrim=duration=${fmt(trimDuration)}`);
+      preFilters.push('asetpts=PTS-STARTPTS');
+    }
   }
 
-  // 1. High-pass lọc ù nền / tiếng va mic
-  const hpFreq = Math.round(75 + (params.denoise / 100) * 35); // 75Hz .. 110Hz
+  // 1. De-clip / De-click: phục hồi tiếng vỡ / lép bép khi hát cao quá gần mic điện thoại
+  if (params.declip) {
+    preFilters.push('adeclip=w=55:o=75:a=8:t=10:n=1000');
+    preFilters.push('adeclick=w=55:o=75:a=2:t=2');
+  }
+
+  // 2. High-pass lọc ù nền / tiếng va chạm mic
+  const hpFreq = Math.round(75 + (params.denoise / 100) * 35);
   preFilters.push(`highpass=f=${hpFreq}`);
 
-  // 2. Denoise (afftdn)
+  // 3. Denoise sâu (afftdn + non-local means anlmdn khi khử ồn >= 40%)
   if (params.denoise > 0) {
-    const nr = (params.denoise / 100) * 20; // 0 .. 20 dB noise reduction
+    const nr = (params.denoise / 100) * 20;
     preFilters.push(`afftdn=nr=${fmt(nr)}:nf=-25:tn=1`);
+    if (params.denoise >= 40 && !forPreview) {
+      // anlmdn giúp làm sạch tiếng xì nền phòng ngủ mượt hơn mà không làm méo giọng
+      const nlmStrength = Math.min(0.015, ((params.denoise - 30) / 70) * 0.012);
+      preFilters.push(`anlmdn=s=${nlmStrength.toFixed(4)}:p=0.004:r=0.01:m=15`);
+    }
   }
 
-  // 3. Dọn dải đục (boxiness) nhẹ
-  preFilters.push('equalizer=f=280:t=q:w=1.2:g=-2.5');
+  // 4. Khử vang phòng sâu (Deep De-reverb): cắt cộng hưởng phòng + downward expansion + gate mềm
+  if (params.dereverb > 0) {
+    const dr = params.dereverb / 100;
+    const roomCut1 = -1.5 - dr * 3.5; // -1.5 .. -5.0 dB tại ~320Hz (âm hộp phòng ngủ)
+    const roomCut2 = -0.8 - dr * 2.7; // -0.8 .. -3.5 dB tại ~620Hz (đuôi vang trung trầm)
+    preFilters.push(`equalizer=f=320:t=q:w=1.4:g=${fmt(roomCut1)}`);
+    preFilters.push(`equalizer=f=620:t=q:w=1.6:g=${fmt(roomCut2)}`);
 
-  // 4. Độ ấm (Warmth)
-  const warmthGain = (params.warmth / 100) * 6.5; // -6.5 .. +6.5 dB
+    // Gate mềm kìm đuôi vang dội giữa các câu hát mà không cụt chữ
+    const threshDb = Math.round(-44 + dr * 12); // -44dB .. -32dB
+    const gateLinear = Math.pow(10, threshDb / 20).toFixed(5);
+    const gateRatio = fmt(1.6 + dr * 1.6); // 1.6 .. 3.2
+    const gateRange = fmt(Math.max(0.18, 0.55 - dr * 0.35)); // giữ tối thiểu 18% đuôi tự nhiên
+    const releaseMs = Math.round(160 - dr * 60); // 160ms .. 100ms
+    preFilters.push(
+      `agate=threshold=${gateLinear}:ratio=${gateRatio}:attack=6:release=${releaseMs}:range=${gateRange}`
+    );
+
+    if (dr >= 0.45) {
+      // Downward expander nhẹ bằng compand để ép nhỏ dội âm nền
+      preFilters.push('compand=attacks=0.01:decays=0.18:points=-80/-90|-50/-62|-32/-32|0/0:soft-knee=6');
+    }
+  } else {
+    // Dọn dải đục nhẹ mặc định
+    preFilters.push('equalizer=f=280:t=q:w=1.2:g=-2.2');
+  }
+
+  // 5. Độ ấm (Warmth)
+  const warmthGain = (params.warmth / 100) * 6.5;
   if (Math.abs(warmthGain) > 0.1) {
     preFilters.push(`equalizer=f=160:t=q:w=1.0:g=${fmt(warmthGain)}`);
   }
 
-  // 5. Độ sáng & Air (Brightness)
+  // 6. Độ sáng & Air (Brightness)
   const presenceGain = (params.brightness / 100) * 5.5;
   const airGain = (params.brightness / 100) * 4.5;
   if (Math.abs(presenceGain) > 0.1) {
@@ -228,15 +318,15 @@ function buildVocalFilterGraph(rawParams, options = {}) {
     preFilters.push(`equalizer=f=10000:t=h:w=1.0:g=${fmt(airGain)}`);
   }
 
-  // 6. De-esser (giảm chói tiếng s/x)
+  // 7. De-esser (giảm chói tiếng s/x)
   if (params.deess) {
     preFilters.push('equalizer=f=6800:t=q:w=2.2:g=-3.5');
   }
 
-  // 7. Compressor (đều giọng, chống vỡ)
+  // 8. Compressor (đều giọng, chống vỡ)
   if (params.compression > 0) {
-    const ratio = 1.5 + (params.compression / 100) * 4.5; // 1.5 .. 6.0
-    const makeup = 1.0 + (params.compression / 100) * 4.5; // 1.0 .. 5.5 dB
+    const ratio = 1.5 + (params.compression / 100) * 4.5;
+    const makeup = 1.0 + (params.compression / 100) * 4.5;
     preFilters.push(
       `acompressor=threshold=-20dB:ratio=${fmt(ratio)}:attack=10:release=140:makeup=${fmt(makeup)}dB`
     );
@@ -245,9 +335,9 @@ function buildVocalFilterGraph(rawParams, options = {}) {
   let currentLabel = 'v_pre';
   filters.push(`[0:a]${preFilters.join(',')}[${currentLabel}]`);
 
-  // 8. Studio Reverb (dry/wet parallel multi-tap aecho + lowpass làm mượt đuôi vang)
+  // 9. Studio Reverb (parallel multi-tap aecho + lowpass làm mượt đuôi vang)
   if (params.reverb > 0) {
-    const wetMix = (params.reverb / 100) * 0.42; // tối đa 42% wet để rõ chữ
+    const wetMix = (params.reverb / 100) * 0.42;
     const dryMix = 1 - wetMix * 0.35;
     const revScale = params.reverb / 100;
     const d1 = Math.min(0.45, 0.20 + revScale * 0.20);
@@ -259,16 +349,14 @@ function buildVocalFilterGraph(rawParams, options = {}) {
     filters.push(
       `[v_wet_in]highpass=f=220,aecho=0.85:0.88:37|69|113|179:${fmt(d1)}|${fmt(d2)}|${fmt(d3)}|${fmt(d4)},lowpass=f=5500,volume=${fmt(wetMix)}[v_wet]`
     );
-    filters.push(
-      `[v_dry]volume=${fmt(dryMix)}[v_dry_g]`
-    );
+    filters.push(`[v_dry]volume=${fmt(dryMix)}[v_dry_g]`);
     filters.push(
       `[v_dry_g][v_wet]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0[v_rev]`
     );
     currentLabel = 'v_rev';
   }
 
-  // 9. Echo / Delay theo nhịp nhạc
+  // 10. Echo / Delay theo nhịp nhạc
   if (params.echo > 0) {
     const echoWet = (params.echo / 100) * 0.38;
     const fb1 = Math.min(0.55, 0.22 + (params.echo / 100) * 0.28);
@@ -283,7 +371,7 @@ function buildVocalFilterGraph(rawParams, options = {}) {
     currentLabel = 'v_echo';
   }
 
-  // 10. Hòa giọng với Beat (Mode 2)
+  // 11. Hòa giọng với Beat (Mode 2 hoặc sau khi tách giọng tự động)
   if (hasBeat) {
     const vocalVol = Math.max(0, params.vocalGain / 100);
     const beatVol = Math.max(0, params.beatGain / 100);
@@ -302,7 +390,6 @@ function buildVocalFilterGraph(rawParams, options = {}) {
       beatPost.push('asetpts=PTS-STARTPTS');
     }
 
-    // Căn chỉnh độ trễ mic/tai nghe (ms)
     if (params.syncMs > 0) {
       vocalPost.push(`adelay=${params.syncMs}|${params.syncMs}`);
     } else if (params.syncMs < 0) {
@@ -310,7 +397,6 @@ function buildVocalFilterGraph(rawParams, options = {}) {
       beatPost.push(`adelay=${absMs}|${absMs}`);
     }
 
-    // Giảm nhẹ dải giữa của beat để giọng hát nổi bật hơn
     beatPost.push('equalizer=f=2400:t=q:w=1.0:g=-2.5');
     beatPost.push(`volume=${fmt(beatVol)}`);
     vocalPost.push(`volume=${fmt(vocalVol)}`);
@@ -323,13 +409,11 @@ function buildVocalFilterGraph(rawParams, options = {}) {
     currentLabel = 'mixed';
   }
 
-  // 11. Master Limiter chống rè / vỡ tiếng
+  // 12. Master Limiter chống rè / vỡ tiếng
   const masterChain = ['alimiter=limit=0.95:attack=5:release=50'];
 
-  // 12. Chuẩn hóa âm lượng mạng xã hội (-14 LUFS)
-  if (params.loudnorm && !forPreview) {
-    masterChain.push('loudnorm=I=-14:TP=-1.5:LRA=11');
-  } else if (params.loudnorm && forPreview) {
+  // 13. Chuẩn hóa âm lượng mạng xã hội (-14 LUFS)
+  if (params.loudnorm) {
     masterChain.push('loudnorm=I=-14:TP=-1.5:LRA=11');
   }
 
@@ -347,4 +431,5 @@ module.exports = {
   DEFAULT_PARAMS,
   normalizeParams,
   buildVocalFilterGraph,
+  buildDspSeparationFilters,
 };

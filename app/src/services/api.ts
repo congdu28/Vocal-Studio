@@ -8,6 +8,7 @@ import {
   PreviewResponse,
   RenderResponse,
   SelectedMedia,
+  SeparateResponse,
   StudioParams,
 } from '../types/studio';
 
@@ -16,7 +17,6 @@ const STORAGE_KEY_SERVER_URL = '@vocal_studio_server_url';
 export function getDefaultServerUrl(): string {
   if (Platform.OS === 'web' && typeof window !== 'undefined') {
     const { origin, port } = window.location;
-    // Khi chạy chung trên server (port 4000 hoặc production domain), dùng chính origin
     if (port === '4000' || (!port && origin.startsWith('http'))) {
       return origin;
     }
@@ -63,7 +63,6 @@ async function appendMediaToFormData(
     return;
   }
 
-  // Native (Android / iOS)
   formData.append(fieldName, {
     uri: media.uri,
     name: media.name,
@@ -97,6 +96,28 @@ export async function checkHealth(baseUrl: string): Promise<HealthResponse> {
   } finally {
     clearTimeout(timeout);
   }
+}
+
+export async function requestSeparate(options: {
+  serverUrl: string;
+  media: SelectedMedia;
+  outputFormat?: 'mp3' | 'wav';
+}): Promise<SeparateResponse> {
+  const clean = options.serverUrl.trim().replace(/\/+$/, '');
+  const formData = new FormData();
+  await appendMediaToFormData(formData, 'media', options.media);
+  formData.append('outputFormat', options.outputFormat || 'mp3');
+
+  const res = await fetch(`${clean}/api/separate`, {
+    method: 'POST',
+    body: formData,
+  });
+  const data: SeparateResponse = await parseJsonOrThrow(res);
+  return {
+    ...data,
+    vocalUrl: `${clean}${data.vocalUrl}`,
+    beatUrl: `${clean}${data.beatUrl}`,
+  };
 }
 
 export async function requestPreview(options: {
@@ -173,7 +194,6 @@ export async function saveOrShareFile(
     return 'downloaded';
   }
 
-  // Native: tải về cache bằng Expo FileSystem SDK 58 rồi mở bảng Chia sẻ/Lưu
   const destFile = new ExpoFile(Paths.cache, filename);
   const downloaded = await ExpoFile.downloadFileAsync(downloadUrl, destFile, {
     idempotent: true,

@@ -1,6 +1,6 @@
 {
   "name": "vocal-studio-server",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "description": "Local FFmpeg Studio Engine for Vocal Studio",
   "main": "src/index.js",
