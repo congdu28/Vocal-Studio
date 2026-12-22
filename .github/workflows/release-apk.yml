@@ -134,16 +134,12 @@ jobs:
             2. Mở file APK trên điện thoại Android để cài đặt (cho phép cài từ nguồn này nếu được hỏi).
             3. Chọn video quay hát hoặc file ghi âm bất kỳ — mọi thao tác xử lý âm thanh/video chạy trực tiếp trên máy bằng FFmpeg 9.0.2!
 
-            ### Điểm mới nổi bật ở bản v2.1
-            - **Thanh tiến trình FFmpeg thật (`0% → 100%`) + tốc độ (`2.4x`) + nút Hủy** khi nghe thử, xuất file, tách giọng và tạo video sóng âm
-            - **Lưu 1 chạm thẳng vào Thư viện ảnh** (album **`Vocal Studio`**) bên cạnh nút Chia sẻ
-            - **Tự động dọn tệp tạm cũ hơn 24h** + nút **Dọn bộ nhớ đệm** ngay trong *Cài đặt*
-            - **Bỏ trích xuất sóng âm trùng lặp** khi nghe thử giúp phản hồi nhanh hơn rõ rệt
-            - **Kéo cắt đoạn trực quan (Visual Trim Handles)** ngay trên vùng sóng âm lớn
-            - **Hiệu ứng Vocal Doubler (Dày giọng Stereo)** giúp giọng hát điện thoại dày và rộng chuẩn phòng thu
-            - **Lưu & quản lý Preset cá nhân ("Preset của tôi")** 1 chạm
-            - **Tạo Video Sóng Âm 9:16 (720×1280 MP4)** từ file ghi âm — chọn kiểu *Sóng đối xứng* hoặc *Cột tần số* kèm ảnh nền tùy chọn, sẵn sàng đăng TikTok / Reels / Shorts!
-            - **APK ARM64 nhẹ gần một nửa** (~55 MB thay vì ~102 MB), tải và cập nhật nhanh hơn gấp đôi!
+            ### Điểm mới nổi bật ở bản v2.2
+            - **Xem trọn vẹn Video & nghe toàn bộ bài hát** — xóa bỏ hoàn toàn giới hạn nghe thử 15 giây!
+            - **Chỉnh sửa hiệu ứng REALTIME 0ms chuẩn phần mềm chuyên nghiệp** — kéo Volume, Reverb, Doubler, Echo, EQ, Compressor, Beat Sync, so sánh **Gốc | Studio** tức thì ngay trong lúc video đang phát!
+            - **Giao diện Pro Studio mới (CapCut / Logic Pro style, chuẩn Apple HIG)**: màn hình video tích hợp đèn **VU L/R trực tiếp**, thanh **timeline sóng âm toàn bài** kéo tua khung hình video, bảng chỉnh **4 tab liền mạch** (*Preset / Cơ bản / Âm sắc / Hiệu ứng*) ngay dưới video
+            - **Đổi Tone & Tách giọng toàn bài** tự động chạy nền và giữ nguyên vị trí đang phát
+            - Giữ trọn toàn bộ tính năng v2.1: **Video Sóng Âm 9:16**, **Lưu Thư viện 1 chạm**, **Preset cá nhân**, **Kéo cắt đoạn**, **Tiến trình / Hủy**, **Dọn bộ nhớ đệm**, **APK ARM64 siêu gọn (~59 MB)**!
           files: ${{ steps.apk.outputs.apk_name }}
           draft: false
           prerelease: false

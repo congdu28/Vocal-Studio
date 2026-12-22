@@ -1,6 +1,7 @@
 import {
   OutputFormat,
   PreviewResponse,
+  ProbeInfo,
   ProbeResponse,
   ProcessingProgress,
   RenderResponse,
@@ -9,6 +10,12 @@ import {
   StudioParams,
   VisualizerStyle,
 } from '../types/studio';
+
+export interface PrepareRealtimeAudioResult {
+  probe: ProbeInfo;
+  vocalAudioUri: string;
+  beatAudioUri: string | null;
+}
 
 export const isLocalEngineSupported = false;
 
@@ -81,5 +88,19 @@ export async function localRenderVisualizer(_options: {
   onProgress?: (p: ProcessingProgress) => void;
   onCancelReady?: (cancelFn: () => void) => void;
 }): Promise<RenderResponse> {
+  unsupported();
+}
+
+export async function localPrepareRealtimeAudio(_options: {
+  media: SelectedMedia;
+  pitchSemitones?: number;
+  isolateVocal?: boolean;
+  onProgress?: (p: ProcessingProgress) => void;
+  onCancelReady?: (cancelFn: () => void) => void;
+}): Promise<PrepareRealtimeAudioResult> {
+  unsupported();
+}
+
+export async function localPrepareBeatAudio(_beat: SelectedMedia): Promise<string> {
   unsupported();
 }

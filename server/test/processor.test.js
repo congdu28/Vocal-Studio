@@ -327,8 +327,23 @@ async function runTests() {
     createdFiles.push(vizBarsJson.filename);
     console.log(`   OK: viz bars+bg ${vizBarsProbe.width}x${vizBarsProbe.height}, ${vizBarsProbe.duration}s, ${vizBarsJson.sizeBytes}B`);
 
+    // Test 9: /api/prepare-audio (realtime full-length MP3 + pitchSemitones=2)
+    console.log('10. Testing POST /api/prepare-audio (pitchSemitones=2)...');
+    const prepForm = new FormData();
+    prepForm.append('media', new Blob([fs.readFileSync(vocalVideo)], { type: 'video/mp4' }), 'vocal_video.mp4');
+    prepForm.append('pitchSemitones', '2');
+    prepForm.append('isolateVocal', 'false');
+    const prepRes = await fetch(`${baseUrl}/api/prepare-audio`, { method: 'POST', body: prepForm });
+    const prepJson = await prepRes.json();
+    assert.strictEqual(prepRes.status, 200, `prepare-audio failed: ${JSON.stringify(prepJson)}`);
+    assert(prepJson.vocalAudioUrl && prepJson.probe?.hasVideo, 'vocalAudioUrl and probe required');
+    const prepBin = await fetch(`${baseUrl}${prepJson.vocalAudioUrl}`);
+    assert(Buffer.from(await prepBin.arrayBuffer()).length > 5000, 'prepared MP3 must be non-empty');
+    createdFiles.push(path.basename(prepJson.vocalAudioUrl));
+    console.log(`   OK: prepared realtime audio ${prepJson.vocalAudioUrl}, duration=${prepJson.probe.duration}s`);
+
     console.log('');
-    console.log('✅ ALL V2.1 SERVER TESTS PASSED!');
+    console.log('✅ ALL V2.2 SERVER TESTS PASSED!');
   } finally {
     server.close();
     for (const f of createdFiles) {

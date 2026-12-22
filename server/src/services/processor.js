@@ -640,6 +640,71 @@ async function renderVisualizer({
   };
 }
 
+/**
+ * Chuẩn bị toàn bộ audio MP3 nhẹ để trình duyệt/điện thoại phát và chỉnh realtime không giới hạn 15s.
+ */
+async function prepareRealtimeAudio({
+  inputPath,
+  pitchSemitones = 0,
+  isolateVocal = false,
+}) {
+  ensureTmpDir();
+  const probe = await probeMedia(inputPath);
+  if (!probe.hasAudio) {
+    throw new Error('File không có kênh âm thanh để chỉnh sửa.');
+  }
+
+  const dur = probe.duration || 60;
+  const sampleRate = dur <= 360 ? '44100' : '32000';
+  const bitrate = dur <= 360 ? '128k' : '96k';
+  const pitch = Number(pitchSemitones) || 0;
+  const hasPitch = Math.abs(pitch) >= 0.05;
+  const pitchFilter = hasPitch
+    ? `rubberband=pitch=${Math.pow(2, pitch / 12).toFixed(6)}:formant=preserved`
+    : null;
+
+  const id = uuidv4().slice(0, 12);
+  const vocalFilename = `rt_vocal_${id}.mp3`;
+  const vocalOutPath = path.join(TMP_DIR, vocalFilename);
+  let beatFilename = null;
+  const cleanupPaths = [];
+
+  try {
+    if (isolateVocal) {
+      const sep = await separateVocalAndBeat({ inputPath, outputFormat: 'wav' });
+      const sepVocalPath = path.join(TMP_DIR, sep.vocalFilename);
+      const sepBeatPath = path.join(TMP_DIR, sep.beatFilename);
+      cleanupPaths.push(sepVocalPath, sepBeatPath);
+
+      const vocalArgs = ['-y', '-i', sepVocalPath, '-vn'];
+      if (pitchFilter) vocalArgs.push('-af', pitchFilter);
+      vocalArgs.push('-c:a', 'libmp3lame', '-b:a', bitrate, '-ar', sampleRate, '-ac', '2', vocalOutPath);
+      await runCommand(ffmpegPath, vocalArgs, 'ffmpeg-rt-vocal');
+
+      beatFilename = `rt_beat_${id}.mp3`;
+      const beatOutPath = path.join(TMP_DIR, beatFilename);
+      await runCommand(
+        ffmpegPath,
+        ['-y', '-i', sepBeatPath, '-vn', '-c:a', 'libmp3lame', '-b:a', bitrate, '-ar', sampleRate, '-ac', '2', beatOutPath],
+        'ffmpeg-rt-beat'
+      );
+    } else {
+      const args = ['-y', '-i', inputPath, '-vn'];
+      if (pitchFilter) args.push('-af', pitchFilter);
+      args.push('-c:a', 'libmp3lame', '-b:a', bitrate, '-ar', sampleRate, '-ac', '2', vocalOutPath);
+      await runCommand(ffmpegPath, args, 'ffmpeg-rt-audio');
+    }
+  } finally {
+    cleanupPathsList(cleanupPaths);
+  }
+
+  return {
+    probe,
+    vocalFilename,
+    beatFilename,
+  };
+}
+
 function getTempFilePath(filename) {
   const safeName = path.basename(filename);
   return path.join(TMP_DIR, safeName);
@@ -655,6 +720,7 @@ module.exports = {
   renderPreview,
   renderFull,
   renderVisualizer,
+  prepareRealtimeAudio,
   getTempFilePath,
   safeUnlink,
   ffmpegPath,

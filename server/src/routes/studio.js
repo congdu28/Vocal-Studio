@@ -14,6 +14,7 @@ const {
   renderPreview,
   renderFull,
   renderVisualizer,
+  prepareRealtimeAudio,
   getTempFilePath,
   safeUnlink,
 } = require('../services/processor');
@@ -241,6 +242,32 @@ router.post(
     }
   }
 );
+
+router.post('/prepare-audio', upload.single('media'), async (req, res) => {
+  const mediaFile = req.file;
+  if (!mediaFile) {
+    return res.status(400).json({ error: 'Vui lòng gửi kèm file media.' });
+  }
+  try {
+    const pitchSemitones = Number(req.body?.pitchSemitones) || 0;
+    const isolateVocal = req.body?.isolateVocal === 'true' || req.body?.isolateVocal === true;
+    const result = await prepareRealtimeAudio({
+      inputPath: mediaFile.path,
+      pitchSemitones,
+      isolateVocal,
+    });
+    return res.json({
+      probe: result.probe,
+      vocalAudioUrl: `/api/files/${result.vocalFilename}`,
+      beatAudioUrl: result.beatFilename ? `/api/files/${result.beatFilename}` : null,
+    });
+  } catch (err) {
+    console.error('[/api/prepare-audio error]', err);
+    return res.status(500).json({ error: err.message || 'Không chuẩn bị được âm thanh realtime.' });
+  } finally {
+    safeUnlink(mediaFile.path);
+  }
+});
 
 router.get('/files/:filename', (req, res) => {
   const filename = path.basename(req.params.filename || '');

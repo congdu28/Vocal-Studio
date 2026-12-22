@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
   Platform,
   Pressable,
   ScrollView,
@@ -10,7 +9,7 @@ import {
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
+import { useVideoPlayer } from 'expo-video';
 import { COLORS, RADIUS, SQUIRCLE, TOUCH, TYPE } from '../constants/theme';
 import { INITIAL_PARAMS, PRESETS } from '../constants/presets';
 import { APP_VERSION } from '../constants/version';
@@ -19,7 +18,6 @@ import {
   AiCapabilities,
   EngineMode,
   OutputFormat,
-  PreviewResponse,
   ProcessingProgress,
   ReleaseInfo,
   RenderResponse,
@@ -37,8 +35,8 @@ import {
   isLocalEngineSupported,
   loadSavedEngineMode,
   loadSavedServerUrl,
-  requestPreview,
-  requestProbe,
+  requestPrepareBeatAudio,
+  requestPrepareRealtimeAudio,
   requestRender,
   requestVisualizer,
   saveEngineMode,
@@ -51,11 +49,16 @@ import {
   saveCustomPreset,
 } from '../services/customPresets';
 import { checkLatestRelease } from '../services/updater';
+import { RealtimeMonitorMode } from '../audio/realtimeDspSource';
+import {
+  RealtimeAudioHandle,
+  RealtimeAudioHost,
+  RealtimeTickEvent,
+} from '../components/RealtimeAudioHost';
 import { GlassSurface } from '../components/GlassSurface';
+import { StudioStage } from '../components/StudioStage';
 import { WaveformView } from '../components/WaveformView';
-import { PresetCard } from '../components/PresetCard';
-import { StudioSlider } from '../components/StudioSlider';
-import { SheetSection, StudioBottomSheet } from '../components/StudioBottomSheet';
+import { StudioEditorDock } from '../components/StudioEditorDock';
 import { ExportSheet } from '../components/ExportSheet';
 import { SavePresetModal } from '../components/SavePresetModal';
 import { ProcessingProgressCard } from '../components/ProcessingProgressCard';
@@ -65,18 +68,6 @@ import { SettingsPanel } from '../components/SettingsPanel';
 import { UpdateModal } from '../components/UpdateModal';
 
 const MAX_HISTORY = 30;
-
-function formatVolumeDb(gainPct: number): string {
-  if (gainPct <= 0) return '-∞ dB';
-  const db = 20 * Math.log10(gainPct / 100);
-  const sign = db > 0.05 ? '+' : '';
-  return `${sign}${db.toFixed(1)} dB`;
-}
-
-function formatPitch(st: number): string {
-  if (Math.abs(st) < 0.05) return '0.0 st';
-  return `${st > 0 ? '+' : ''}${st.toFixed(1)} st`;
-}
 
 export function StudioScreen() {
   const insets = useSafeAreaInsets();
@@ -96,6 +87,7 @@ export function StudioScreen() {
   const [media, setMedia] = useState<SelectedMedia | null>(null);
   const [beat, setBeat] = useState<SelectedMedia | null>(null);
   const [waveformPeaks, setWaveformPeaks] = useState<number[] | null>(null);
+  const [durationSec, setDurationSec] = useState(0);
 
   const [params, setParams] = useState<StudioParams>(INITIAL_PARAMS);
   const [pastHistory, setPastHistory] = useState<StudioParams[]>([]);
@@ -104,25 +96,35 @@ export function StudioScreen() {
   const paramsRef = useRef<StudioParams>(params);
   paramsRef.current = params;
 
-  const [previewStart, setPreviewStart] = useState(0);
   const [trimStartText, setTrimStartText] = useState('0');
   const [trimEndText, setTrimEndText] = useState('0');
-
-  const [sheetOpen, setSheetOpen] = useState(false);
-  const [sheetSection, setSheetSection] = useState<SheetSection>('tone');
 
   const [exportOpen, setExportOpen] = useState(false);
   const [outputFormat, setOutputFormat] = useState<OutputFormat>('mp4');
   const [visualizerStyle, setVisualizerStyle] = useState<VisualizerStyle>('wave');
   const [visualizerBgImage, setVisualizerBgImage] = useState<SelectedMedia | null>(null);
 
-  const [previewLoading, setPreviewLoading] = useState(false);
-  const [previewProgress, setPreviewProgress] = useState<ProcessingProgress | null>(null);
-  const previewCancelRef = useRef<(() => void) | null>(null);
-  const [previewResult, setPreviewResult] = useState<PreviewResponse | null>(null);
-  const [previewDirty, setPreviewDirty] = useState(false);
-  const [previewMode, setPreviewMode] = useState<'before' | 'after'>('after');
-  const autoPlayAfterPreviewRef = useRef(false);
+  // Realtime Audio Engine state
+  const audioEngineRef = useRef<RealtimeAudioHandle | null>(null);
+  const [rtReady, setRtReady] = useState(false);
+  const [rtPreparing, setRtPreparing] = useState(false);
+  const [rtProgress, setRtProgress] = useState<ProcessingProgress | null>(null);
+  const [rtPreparingLabel, setRtPreparingLabel] = useState('Đang nạp âm thanh...');
+  const rtCancelRef = useRef<(() => void) | null>(null);
+  const prepSeqRef = useRef(0);
+  const loadedBakeKeyRef = useRef<string>('');
+
+  const [isPlaying, setIsPlaying] = useState(false);
+  const isPlayingRef = useRef(false);
+  isPlayingRef.current = isPlaying;
+  const [currentTimeSec, setCurrentTimeSec] = useState(0);
+  const currentTimeRef = useRef(0);
+  currentTimeRef.current = currentTimeSec;
+  const [monitorMode, setMonitorMode] = useState<RealtimeMonitorMode>('after');
+  const [peakL, setPeakL] = useState(0);
+  const [peakR, setPeakR] = useState(0);
+
+  const [videoError, setVideoError] = useState(false);
 
   const [renderLoading, setRenderLoading] = useState(false);
   const [renderProgress, setRenderProgress] = useState<ProcessingProgress | null>(null);
@@ -130,18 +132,31 @@ export function StudioScreen() {
   const [renderResult, setRenderResult] = useState<RenderResponse | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Audio preview players wired directly into Hero Waveform
-  const beforePlayer = useAudioPlayer(previewResult?.beforeUrl || null, { updateInterval: 150 });
-  const afterPlayer = useAudioPlayer(previewResult?.afterUrl || null, { updateInterval: 150 });
-  const beforeStatus = useAudioPlayerStatus(beforePlayer);
-  const afterStatus = useAudioPlayerStatus(afterPlayer);
+  // Full-length muted video player synced to Realtime Web Audio master clock
+  const videoPlayer = useVideoPlayer(
+    media?.isVideo ? media.uri : null,
+    (p) => {
+      p.muted = true;
+      p.loop = false;
+      p.audioMixingMode = 'mixWithOthers';
+    }
+  );
+  const videoPlayerRef = useRef(videoPlayer);
+  videoPlayerRef.current = videoPlayer;
 
-  const activePlayer = previewMode === 'after' ? afterPlayer : beforePlayer;
-  const activeStatus = previewMode === 'after' ? afterStatus : beforeStatus;
-  const otherPlayer = previewMode === 'after' ? beforePlayer : afterPlayer;
-  const isPlaying = Boolean(beforeStatus.playing || afterStatus.playing);
+  useEffect(() => {
+    setVideoError(false);
+    if (!videoPlayer) return;
+    const sub = videoPlayer.addListener('statusChange', ({ status }) => {
+      if (status === 'error') setVideoError(true);
+      else if (status === 'readyToPlay') setVideoError(false);
+    });
+    return () => {
+      sub.remove();
+    };
+  }, [videoPlayer, media?.uri]);
 
-  // Startup: load engineMode + server URL + custom presets + auto cleanup >24h cache + silent update check
+  // Startup: load engineMode, server URL, custom presets, auto cleanup >24h cache, check update
   useEffect(() => {
     let cancelled = false;
     void cleanupOldStudioCache();
@@ -186,79 +201,288 @@ export function StudioScreen() {
     };
   }, []);
 
-  // When media changes: fetch real waveform peaks from server if online
+  const pausePlayback = () => {
+    audioEngineRef.current?.pause();
+    try {
+      videoPlayerRef.current?.pause();
+    } catch {
+      // ignore
+    }
+    setIsPlaying(false);
+    setPeakL(0);
+    setPeakR(0);
+  };
+
+  // Helper: prepare full-length realtime audio (only re-runs FFmpeg when media / pitch / isolateVocal changes!)
+  const prepareAndLoadVocal = async (
+    targetMedia: SelectedMedia,
+    opts: { pitchSemitones: number; isolateVocal: boolean; preservePosition?: boolean; label?: string }
+  ) => {
+    const seq = ++prepSeqRef.current;
+    rtCancelRef.current?.();
+    rtCancelRef.current = null;
+
+    const bakeKey = `${targetMedia.uri}|p=${opts.pitchSemitones.toFixed(1)}|iso=${opts.isolateVocal ? 1 : 0}|m=${engineMode}`;
+    if (bakeKey === loadedBakeKeyRef.current && opts.preservePosition) {
+      return;
+    }
+
+    setRtPreparing(true);
+    setRtPreparingLabel(opts.label || 'Đang nạp âm thanh...');
+    setRtProgress({ fraction: 0, percent: 0, speed: 0, stage: opts.label || 'Đang nạp âm thanh...' });
+    setErrorMsg(null);
+
+    try {
+      const res = await requestPrepareRealtimeAudio({
+        engineMode,
+        serverUrl,
+        media: targetMedia,
+        pitchSemitones: opts.pitchSemitones,
+        isolateVocal: opts.isolateVocal,
+        onProgress: (p) => {
+          if (prepSeqRef.current === seq) setRtProgress(p);
+        },
+        onCancelReady: (fn) => {
+          if (prepSeqRef.current === seq) rtCancelRef.current = fn;
+        },
+      });
+      if (prepSeqRef.current !== seq) return;
+
+      loadedBakeKeyRef.current = bakeKey;
+      const actualIsVideo = Boolean(res.probe.hasVideo);
+      if (actualIsVideo) {
+        setOutputFormat((prev) => (prev === 'visualizer' ? prev : 'mp4'));
+      } else {
+        setOutputFormat((prev) => (prev === 'mp4' ? 'mp3' : prev));
+      }
+      if (res.probe.duration > 0) {
+        setDurationSec(res.probe.duration);
+      }
+      setMedia((prev) =>
+        prev && prev.uri === targetMedia.uri
+          ? {
+              ...prev,
+              isVideo: actualIsVideo,
+              durationSec: res.probe.duration || prev.durationSec,
+            }
+          : prev
+      );
+
+      audioEngineRef.current?.setParams(paramsRef.current);
+      audioEngineRef.current?.setMonitorMode(monitorMode);
+      audioEngineRef.current?.setTrim(paramsRef.current.trimStart, paramsRef.current.trimEnd);
+
+      await audioEngineRef.current?.loadVocalFromFile(res.vocalAudioUri, {
+        preservePosition: Boolean(opts.preservePosition),
+      });
+
+      if (res.beatAudioUri) {
+        await audioEngineRef.current?.loadBeatFromFile(res.beatAudioUri);
+      } else if (!beat) {
+        audioEngineRef.current?.clearBeat();
+      }
+    } catch (err: any) {
+      if (prepSeqRef.current === seq && !isCancelledError(err)) {
+        const msg = err?.message || 'Không nạp được âm thanh để chỉnh realtime.';
+        setErrorMsg(msg);
+        if (/fetch|network|abort/i.test(msg)) setServerOnline(false);
+      }
+    } finally {
+      if (prepSeqRef.current === seq) {
+        rtCancelRef.current = null;
+        setRtProgress(null);
+        setRtPreparing(false);
+      }
+    }
+  };
+
+  // Load new media into full-length Realtime Studio automatically on pick!
   useEffect(() => {
     if (!media) {
+      prepSeqRef.current += 1;
+      rtCancelRef.current?.();
+      loadedBakeKeyRef.current = '';
+      audioEngineRef.current?.clearVocal();
+      setRtReady(false);
+      setRtPreparing(false);
       setWaveformPeaks(null);
-      setPreviewResult(null);
+      setDurationSec(0);
+      setCurrentTimeSec(0);
+      setIsPlaying(false);
+      setPeakL(0);
+      setPeakR(0);
       setRenderResult(null);
       setErrorMsg(null);
       return;
     }
 
     if (media.isVideo) setOutputFormat('mp4');
-    else if (outputFormat === 'mp4') setOutputFormat('mp3');
+    else setOutputFormat((prev) => (prev === 'mp4' ? 'mp3' : prev));
 
-    setPreviewResult(null);
-    setPreviewDirty(false);
+    setRtReady(false);
     setRenderResult(null);
-    setPreviewStart(0);
+    setCurrentTimeSec(0);
+    setDurationSec(media.durationSec || 0);
     setTrimStartText('0');
     setTrimEndText('0');
     setParams((prev) => ({ ...prev, trimStart: 0, trimEnd: 0 }));
     setErrorMsg(null);
 
-    if (engineMode === 'local' || serverOnline) {
-      let cancelled = false;
-      (async () => {
-        try {
-          const res = await requestProbe({ engineMode, serverUrl, media });
-          if (cancelled) return;
-          if (res.waveform) setWaveformPeaks(res.waveform);
-          if (res.probe) {
-            const actualIsVideo = Boolean(res.probe.hasVideo);
-            if (actualIsVideo) setOutputFormat('mp4');
-            else setOutputFormat((prev) => (prev === 'mp4' ? 'mp3' : prev));
-            setMedia((prev) =>
-              prev && prev.uri === media.uri
-                ? {
-                    ...prev,
-                    isVideo: actualIsVideo,
-                    durationSec: res.probe.duration || prev.durationSec,
-                  }
-                : prev
-            );
-          }
-        } catch {
-          // fallback placeholder waveform stays clean
-        }
-      })();
-      return () => {
-        cancelled = true;
-      };
+    if (engineMode === 'local' || serverOnline !== false) {
+      void prepareAndLoadVocal(media, {
+        pitchSemitones: paramsRef.current.pitchSemitones,
+        isolateVocal: paramsRef.current.isolateVocal,
+        preservePosition: false,
+        label: media.isVideo ? 'Đang nạp video & âm thanh...' : 'Đang nạp bài hát...',
+      });
     }
   }, [media?.uri, engineMode]);
 
-  // Auto-play newly generated preview immediately when triggered by 1-tap Smart Play
+  // Load/clear karaoke beat into Realtime Engine
   useEffect(() => {
-    if (!previewResult || !autoPlayAfterPreviewRef.current) return;
-    autoPlayAfterPreviewRef.current = false;
-    const t = setTimeout(() => {
-      try {
-        beforePlayer.pause();
-        afterPlayer.seekTo(0);
-        afterPlayer.play();
-      } catch {
-        // ignore playback start errors
+    if (!beat) {
+      if (!paramsRef.current.isolateVocal) {
+        audioEngineRef.current?.clearBeat();
       }
-    }, 80);
-    return () => clearTimeout(t);
-  }, [previewResult?.afterUrl]);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const beatUri = await requestPrepareBeatAudio({ engineMode, beat });
+        if (!cancelled) {
+          await audioEngineRef.current?.loadBeatFromFile(beatUri);
+        }
+      } catch (err: any) {
+        if (!cancelled) {
+          setErrorMsg(err?.message || 'Không nạp được file Beat karaoke.');
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [beat?.uri, engineMode]);
 
-  // Undo / Redo helpers
+  // Pause realtime playback when switching away from Studio tab or opening Export sheet
+  useEffect(() => {
+    if (activeTab !== 'studio' || exportOpen) {
+      pausePlayback();
+    }
+  }, [activeTab, exportOpen]);
+
+  // Realtime Audio Engine callbacks
+  const handleVocalReady = ({ duration, peaks }: { duration: number; peaks: number[] }) => {
+    if (duration > 0) setDurationSec(duration);
+    if (peaks.length >= 24) setWaveformPeaks(peaks);
+    setRtReady(true);
+    setRtPreparing(false);
+    audioEngineRef.current?.setParams(paramsRef.current);
+    audioEngineRef.current?.setMonitorMode(monitorMode);
+    audioEngineRef.current?.setTrim(paramsRef.current.trimStart, paramsRef.current.trimEnd);
+  };
+
+  const handleAudioTick = (tick: RealtimeTickEvent) => {
+    setCurrentTimeSec(tick.time);
+    setIsPlaying(tick.playing);
+    setPeakL(tick.peakL);
+    setPeakR(tick.peakR);
+
+    if (media?.isVideo && videoPlayerRef.current && !videoError) {
+      try {
+        if (!tick.playing) {
+          if (videoPlayerRef.current.playing) videoPlayerRef.current.pause();
+        } else {
+          if (!videoPlayerRef.current.playing) videoPlayerRef.current.play();
+          const vTime = videoPlayerRef.current.currentTime || 0;
+          if (Math.abs(vTime - tick.time) > 0.28) {
+            videoPlayerRef.current.currentTime = tick.time;
+          }
+        }
+      } catch {
+        // ignore player sync edge cases
+      }
+    }
+  };
+
+  const handleAudioEnded = (endTime: number) => {
+    setIsPlaying(false);
+    setCurrentTimeSec(endTime);
+    setPeakL(0);
+    setPeakR(0);
+    try {
+      videoPlayerRef.current?.pause();
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleTogglePlay = () => {
+    if (!media || !rtReady) return;
+    if (isPlayingRef.current) {
+      pausePlayback();
+      return;
+    }
+
+    const total = durationSec || media.durationSec || 0;
+    const tStart = paramsRef.current.trimStart || 0;
+    const tEnd =
+      paramsRef.current.trimEnd > tStart && paramsRef.current.trimEnd < total
+        ? paramsRef.current.trimEnd
+        : total;
+    let startAt = currentTimeRef.current;
+    if (startAt < tStart || (tEnd > 0 && startAt >= tEnd - 0.12)) {
+      startAt = tStart;
+      setCurrentTimeSec(startAt);
+    }
+
+    audioEngineRef.current?.play(startAt);
+    if (media.isVideo && videoPlayerRef.current && !videoError) {
+      try {
+        videoPlayerRef.current.currentTime = startAt;
+        videoPlayerRef.current.play();
+      } catch {
+        // ignore
+      }
+    }
+    setIsPlaying(true);
+  };
+
+  const handleSeekSec = (sec: number) => {
+    const total = durationSec || media?.durationSec || 0;
+    if (total <= 0) return;
+    const clamped = Math.max(0, Math.min(total, sec));
+    setCurrentTimeSec(clamped);
+    audioEngineRef.current?.seek(clamped);
+    if (media?.isVideo && videoPlayerRef.current && !videoError) {
+      try {
+        videoPlayerRef.current.currentTime = clamped;
+      } catch {
+        // ignore
+      }
+    }
+  };
+
+  const handleSkipBy = (deltaSec: number) => {
+    handleSeekSec(currentTimeRef.current + deltaSec);
+  };
+
+  const handleChangeMonitorMode = (mode: RealtimeMonitorMode) => {
+    setMonitorMode(mode);
+    audioEngineRef.current?.setMonitorMode(mode);
+  };
+
+  // Undo / Redo helpers (immediately push to realtime DSP!)
   const pushSnapshot = (snapshot: StudioParams) => {
     setPastHistory((prev) => [...prev.slice(-(MAX_HISTORY - 1)), snapshot]);
     setFutureHistory([]);
+  };
+
+  const applyAndSyncParams = (next: StudioParams) => {
+    setParams(next);
+    paramsRef.current = next;
+    audioEngineRef.current?.setParams(next);
+    audioEngineRef.current?.setTrim(next.trimStart, next.trimEnd);
   };
 
   const handleUndo = () => {
@@ -266,8 +490,9 @@ export function StudioScreen() {
       if (prev.length === 0) return prev;
       const last = prev[prev.length - 1];
       setFutureHistory((f) => [paramsRef.current, ...f.slice(0, MAX_HISTORY - 1)]);
-      setParams(last);
-      setPreviewDirty(true);
+      applyAndSyncParams(last);
+      setTrimStartText(String(last.trimStart));
+      setTrimEndText(String(last.trimEnd));
       return prev.slice(0, -1);
     });
   };
@@ -277,8 +502,9 @@ export function StudioScreen() {
       if (prev.length === 0) return prev;
       const next = prev[0];
       setPastHistory((p) => [...p.slice(-(MAX_HISTORY - 1)), paramsRef.current]);
-      setParams(next);
-      setPreviewDirty(true);
+      applyAndSyncParams(next);
+      setTrimStartText(String(next.trimStart));
+      setTrimEndText(String(next.trimEnd));
       return prev.slice(1);
     });
   };
@@ -288,18 +514,17 @@ export function StudioScreen() {
     val: StudioParams[K],
     commitImmediately = false
   ) => {
+    const next: StudioParams = { ...paramsRef.current, [key]: val };
     if (commitImmediately) {
       pushSnapshot(paramsRef.current);
-      setParams((prev) => ({ ...prev, [key]: val }));
-      setPreviewDirty(true);
       pendingDragSnapshotRef.current = null;
+      applyAndSyncParams(next);
       return;
     }
     if (!pendingDragSnapshotRef.current) {
       pendingDragSnapshotRef.current = paramsRef.current;
     }
-    setParams((prev) => ({ ...prev, [key]: val }));
-    setPreviewDirty(true);
+    applyAndSyncParams(next);
   };
 
   const commitPendingHistory = () => {
@@ -309,34 +534,54 @@ export function StudioScreen() {
     }
   };
 
-  const handleSelectPreset = (preset: StudioPreset) => {
-    pushSnapshot(paramsRef.current);
-    setParams((prev) => ({
-      ...prev,
-      ...preset.params,
-      presetId: preset.id,
-      // Giữ lại tone/key và đồng bộ beat người dùng đã chỉnh
-      pitchSemitones: prev.pitchSemitones,
-      syncMs: prev.syncMs,
-    }));
-    setPreviewDirty(true);
+  const handlePitchCommit = (nextPitch: number) => {
+    if (!media) return;
+    void prepareAndLoadVocal(media, {
+      pitchSemitones: nextPitch,
+      isolateVocal: paramsRef.current.isolateVocal,
+      preservePosition: true,
+      label: 'Đang đổi tone toàn bài...',
+    });
+  };
+
+  const handleIsolateToggle = (nextIso: boolean) => {
+    updateParam('isolateVocal', nextIso, true);
+    if (!media) return;
+    void prepareAndLoadVocal(media, {
+      pitchSemitones: paramsRef.current.pitchSemitones,
+      isolateVocal: nextIso,
+      preservePosition: true,
+      label: nextIso ? 'Đang tách giọng khỏi nhạc...' : 'Đang khôi phục âm thanh gốc...',
+    });
   };
 
   const allPresets = [...PRESETS, ...customPresets];
 
+  const handleSelectPreset = (preset: StudioPreset) => {
+    pushSnapshot(paramsRef.current);
+    const next: StudioParams = {
+      ...paramsRef.current,
+      ...preset.params,
+      presetId: preset.id,
+      pitchSemitones: paramsRef.current.pitchSemitones,
+      syncMs: paramsRef.current.syncMs,
+    };
+    applyAndSyncParams(next);
+  };
+
   const handleResetPreset = () => {
     const current = allPresets.find((p) => p.id === paramsRef.current.presetId) || PRESETS[0];
     pushSnapshot(paramsRef.current);
-    setParams((prev) => ({
-      ...prev,
+    const next: StudioParams = {
+      ...paramsRef.current,
       ...current.params,
       presetId: current.id,
       trimStart: 0,
       trimEnd: 0,
-    }));
+    };
     setTrimStartText('0');
     setTrimEndText('0');
-    setPreviewDirty(true);
+    applyAndSyncParams(next);
   };
 
   const handleSaveCustomPreset = async (name: string) => {
@@ -361,19 +606,22 @@ export function StudioScreen() {
     const cleanEnd = endSec > cleanStart ? Number(endSec.toFixed(1)) : 0;
     setTrimStartText(String(cleanStart));
     setTrimEndText(String(cleanEnd));
-    setParams((prev) => ({ ...prev, trimStart: cleanStart, trimEnd: cleanEnd }));
+    const next = { ...paramsRef.current, trimStart: cleanStart, trimEnd: cleanEnd };
+    applyAndSyncParams(next);
   };
 
   const handleTrimStartTextChange = (v: string) => {
     setTrimStartText(v);
     const num = Math.max(0, parseFloat(v.replace(',', '.')) || 0);
-    setParams((prev) => ({ ...prev, trimStart: num }));
+    const next = { ...paramsRef.current, trimStart: num };
+    applyAndSyncParams(next);
   };
 
   const handleTrimEndTextChange = (v: string) => {
     setTrimEndText(v);
     const num = Math.max(0, parseFloat(v.replace(',', '.')) || 0);
-    setParams((prev) => ({ ...prev, trimEnd: num > prev.trimStart ? num : 0 }));
+    const next = { ...paramsRef.current, trimEnd: num > paramsRef.current.trimStart ? num : 0 };
+    applyAndSyncParams(next);
   };
 
   const buildCurrentParams = (): StudioParams => {
@@ -434,107 +682,6 @@ export function StudioScreen() {
       if (picked) setVisualizerBgImage(picked);
     } catch (err) {
       console.warn('Image picker error:', err);
-    }
-  };
-
-  const handlePreview = async (autoPlay = true) => {
-    if (!media) return;
-    beforePlayer.pause();
-    afterPlayer.pause();
-    setErrorMsg(null);
-    setPreviewLoading(true);
-    setPreviewProgress({ fraction: 0, percent: 0, speed: 0, stage: 'Đang chuẩn bị nghe thử...' });
-    previewCancelRef.current = null;
-    autoPlayAfterPreviewRef.current = autoPlay;
-    try {
-      const res = await requestPreview({
-        engineMode,
-        serverUrl,
-        media,
-        beat,
-        params: buildCurrentParams(),
-        previewStart,
-        previewDuration: 15,
-        skipWaveform: Boolean(waveformPeaks && waveformPeaks.length >= 24),
-        onProgress: setPreviewProgress,
-        onCancelReady: (fn) => {
-          previewCancelRef.current = fn;
-        },
-      });
-      setPreviewResult(res);
-      setPreviewDirty(false);
-      setPreviewMode('after');
-      setServerOnline(true);
-      if (res.waveform) setWaveformPeaks(res.waveform);
-      if (res.probe) {
-        const actualIsVideo = Boolean(res.probe.hasVideo);
-        if (actualIsVideo) {
-          setOutputFormat((prev) => (prev === 'visualizer' ? prev : 'mp4'));
-        } else {
-          setOutputFormat((prev) => (prev === 'mp4' ? 'mp3' : prev));
-        }
-        setMedia((prev) =>
-          prev
-            ? {
-                ...prev,
-                isVideo: actualIsVideo,
-                durationSec: res.duration || prev.durationSec,
-              }
-            : prev
-        );
-      }
-    } catch (err: any) {
-      autoPlayAfterPreviewRef.current = false;
-      if (!isCancelledError(err)) {
-        const msg = err?.message || 'Không tạo được bản nghe thử.';
-        setErrorMsg(msg);
-        if (/fetch|network|abort/i.test(msg)) setServerOnline(false);
-      }
-    } finally {
-      previewCancelRef.current = null;
-      setPreviewProgress(null);
-      setPreviewLoading(false);
-    }
-  };
-
-  const handleSmartPlay = () => {
-    if (!media || previewLoading) return;
-    if (!previewResult || previewDirty) {
-      void handlePreview(true);
-      return;
-    }
-    if (activeStatus.playing) {
-      activePlayer.pause();
-    } else {
-      otherPlayer.pause();
-      const dur = activeStatus.duration || previewResult.previewDuration || 15;
-      if (dur > 0 && activeStatus.currentTime >= dur - 0.25) {
-        activePlayer.seekTo(0);
-      }
-      activePlayer.play();
-    }
-  };
-
-  const handleSwitchPreviewMode = (nextMode: 'before' | 'after') => {
-    if (nextMode === previewMode || !previewResult) return;
-    const wasPlaying = activeStatus.playing;
-    const pos = activeStatus.currentTime || 0;
-    activePlayer.pause();
-    const target = nextMode === 'after' ? afterPlayer : beforePlayer;
-    target.seekTo(pos);
-    setPreviewMode(nextMode);
-    if (wasPlaying) target.play();
-  };
-
-  const handleScrubRatio = (ratio: number) => {
-    const dur = media?.durationSec || 180;
-    if (previewResult && !previewDirty) {
-      const prevDur = activeStatus.duration || previewResult.previewDuration || 15;
-      activePlayer.seekTo(ratio * prevDur);
-    } else {
-      const nextStart = Math.max(0, Math.floor(ratio * Math.max(10, dur - 5)));
-      setPreviewStart(nextStart);
-      if (previewResult) setPreviewDirty(true);
     }
   };
 
@@ -601,11 +748,6 @@ export function StudioScreen() {
     }
   };
 
-  const openDeepSheet = (section: SheetSection) => {
-    setSheetSection(section);
-    setSheetOpen(true);
-  };
-
   const handleRecordingReady = (vocal: SelectedMedia, recBeat: SelectedMedia | null) => {
     setMedia(vocal);
     if (recBeat) setBeat(recBeat);
@@ -622,14 +764,6 @@ export function StudioScreen() {
     setActiveTab('record');
   };
 
-  const playProgress = previewResult
-    ? Math.min(
-        1,
-        (activeStatus.currentTime || 0) /
-          Math.max(0.5, activeStatus.duration || previewResult.previewDuration || 15)
-      )
-    : 0;
-
   const canUndo = pastHistory.length > 0;
   const canRedo = futureHistory.length > 0;
   const topToolbarHeight = 60;
@@ -638,14 +772,24 @@ export function StudioScreen() {
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
       <View style={styles.root}>
+        {/* Always-mounted 0ms Realtime Web Audio DSP Engine */}
+        <RealtimeAudioHost
+          ref={audioEngineRef}
+          onVocalReady={handleVocalReady}
+          onBeatReady={() => {}}
+          onTick={handleAudioTick}
+          onEnded={handleAudioEnded}
+          onError={(msg) => setErrorMsg(msg)}
+        />
+
         {/* MAIN CONTENT */}
         <ScrollView
           style={styles.scroll}
           contentContainerStyle={[
             styles.scrollContent,
             {
-              paddingTop: topToolbarHeight + 12,
-              paddingBottom: tabBarHeight + 24,
+              paddingTop: topToolbarHeight + 10,
+              paddingBottom: tabBarHeight + 28,
             },
           ]}
           keyboardShouldPersistTaps="handled"
@@ -683,95 +827,56 @@ export function StudioScreen() {
               </Pressable>
             ) : null}
 
-            {/* TAB 1: STUDIO (Progressive Disclosure) */}
+            {/* TAB 1: PRO REALTIME STUDIO */}
             {activeTab === 'studio' ? (
               <>
-                <WaveformView
+                <StudioStage
                   media={media}
-                  peaks={waveformPeaks}
-                  durationSec={media?.durationSec || 0}
-                  playProgress={playProgress}
-                  currentTimeSec={activeStatus.currentTime || 0}
-                  previewStartSec={previewStart}
-                  trimStartSec={params.trimStart}
-                  trimEndSec={params.trimEnd}
-                  hasPreview={Boolean(previewResult)}
-                  previewDirty={previewDirty}
-                  previewMode={previewMode}
+                  videoPlayer={videoPlayer}
+                  videoError={videoError}
                   isPlaying={isPlaying}
-                  onSwitchPreviewMode={handleSwitchPreviewMode}
-                  onScrubRatio={handleScrubRatio}
-                  onChangeTrim={handleWaveformTrimChange}
-                  onCommitTrim={commitPendingHistory}
+                  isReady={rtReady}
+                  preparing={rtPreparing}
+                  preparingLabel={rtPreparingLabel}
+                  monitorMode={monitorMode}
+                  peakL={peakL}
+                  peakR={peakR}
+                  onTogglePlay={handleTogglePlay}
+                  onChangeMonitorMode={handleChangeMonitorMode}
                   onPickMedia={handlePickMedia}
                   onPickVideo={handlePickVideo}
                   onGoRecord={() => setActiveTab('record')}
                   onClearMedia={() => setMedia(null)}
                 />
 
-                {/* 1-tap Smart Transport Row (all >= 44x44pt, gap: 12pt) */}
-                <View style={styles.transportRow}>
-                  <Pressable
-                    onPress={handleSmartPlay}
-                    disabled={!media || previewLoading}
-                    accessibilityLabel={isPlaying && !previewDirty ? 'Tạm dừng' : 'Nghe Studio'}
-                    style={({ pressed }) => [
-                      styles.smartPlayBtn,
-                      (!media || previewLoading) && styles.disabledBtn,
-                      pressed && { opacity: 0.85 },
-                    ]}
-                  >
-                    {previewLoading ? (
-                      <ActivityIndicator size="small" color="#FFFFFF" />
-                    ) : (
-                      <Ionicons
-                        name={isPlaying && !previewDirty ? 'pause' : 'play'}
-                        size={20}
-                        color="#FFFFFF"
-                      />
-                    )}
-                    <Text style={styles.smartPlayText}>
-                      {previewLoading
-                        ? 'Đang tạo 15s...'
-                        : isPlaying && !previewDirty
-                          ? 'Tạm dừng'
-                          : previewResult && !previewDirty
-                            ? 'Phát Studio'
-                            : 'Nghe thử Studio'}
-                    </Text>
-                  </Pressable>
+                {rtPreparing && !rtReady ? (
+                  <View style={{ marginTop: 12 }}>
+                    <ProcessingProgressCard
+                      progress={rtProgress}
+                      fallbackLabel={rtPreparingLabel}
+                      onCancel={() => rtCancelRef.current?.()}
+                      compact
+                    />
+                  </View>
+                ) : null}
 
-                  <Pressable
-                    onPress={() => setActiveTab('record')}
-                    accessibilityLabel="Thu âm trực tiếp"
-                    style={({ pressed }) => [styles.transportIconBtn, pressed && { opacity: 0.75 }]}
-                  >
-                    <Ionicons name="mic-outline" size={21} color={COLORS.recordRed} />
-                  </Pressable>
-
-                  <Pressable
-                    onPress={handlePickVideo}
-                    accessibilityLabel="Chọn video từ thư viện"
-                    style={({ pressed }) => [styles.transportIconBtn, pressed && { opacity: 0.75 }]}
-                  >
-                    <Ionicons name="images-outline" size={20} color={COLORS.label} />
-                  </Pressable>
-
-                  <Pressable
-                    onPress={handlePickMedia}
-                    accessibilityLabel="Chọn mọi file nhạc hoặc video"
-                    style={({ pressed }) => [styles.transportIconBtn, pressed && { opacity: 0.75 }]}
-                  >
-                    <Ionicons name="folder-open-outline" size={20} color={COLORS.label} />
-                  </Pressable>
-                </View>
-
-                {previewLoading ? (
-                  <ProcessingProgressCard
-                    progress={previewProgress}
-                    fallbackLabel="Đang tạo bản nghe thử 15s..."
-                    onCancel={() => previewCancelRef.current?.()}
-                    compact
+                {media ? (
+                  <WaveformView
+                    mediaName={media.name}
+                    peaks={waveformPeaks}
+                    durationSec={durationSec}
+                    currentTimeSec={currentTimeSec}
+                    trimStartSec={params.trimStart}
+                    trimEndSec={params.trimEnd}
+                    isPlaying={isPlaying}
+                    isReady={rtReady}
+                    preparing={rtPreparing}
+                    monitorMode={monitorMode}
+                    onTogglePlay={handleTogglePlay}
+                    onSkipBy={handleSkipBy}
+                    onSeekSec={handleSeekSec}
+                    onChangeTrim={handleWaveformTrimChange}
+                    onCommitTrim={commitPendingHistory}
                   />
                 ) : null}
 
@@ -782,100 +887,25 @@ export function StudioScreen() {
                   </View>
                 ) : null}
 
-                {/* Presets (Built-in + Custom + Save button) */}
-                <View style={styles.presetHeaderRow}>
-                  <Text style={styles.sectionLabel}>PRESET</Text>
-                  {customPresets.length > 0 ? (
-                    <Pressable
-                      onPress={() => setSavePresetModalOpen(true)}
-                      hitSlop={8}
-                    >
-                      <Text style={styles.managePresetsText}>
-                        {`Quản lý (${customPresets.length})`}
-                      </Text>
-                    </Pressable>
-                  ) : null}
-                </View>
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={styles.presetRow}
-                >
-                  {allPresets.map((preset) => (
-                    <PresetCard
-                      key={preset.id}
-                      preset={preset}
-                      active={params.presetId === preset.id}
-                      onPress={() => handleSelectPreset(preset)}
-                      onLongPress={
-                        preset.isCustom ? () => setSavePresetModalOpen(true) : undefined
-                      }
-                    />
-                  ))}
-                  <Pressable
-                    onPress={() => setSavePresetModalOpen(true)}
-                    accessibilityLabel="Lưu preset cá nhân"
-                    style={({ pressed }) => [styles.addPresetChip, pressed && { opacity: 0.78 }]}
-                  >
-                    <Ionicons name="add" size={18} color={COLORS.accent} />
-                    <Text style={styles.addPresetText}>Lưu</Text>
-                  </Pressable>
-                </ScrollView>
-
-                {/* Core Vocal Controls ONLY (Progressive Disclosure) */}
-                <Text style={styles.sectionLabel}>ĐIỀU KHIỂN CHÍNH</Text>
-                <View style={styles.coreCard}>
-                  <StudioSlider
-                    label="Âm lượng (Volume)"
-                    value={params.vocalGain}
-                    min={20}
-                    max={180}
-                    step={2}
-                    formatValue={formatVolumeDb}
-                    onChange={(v) => updateParam('vocalGain', v)}
-                    onChangeComplete={commitPendingHistory}
-                  />
-                  <View style={styles.divider} />
-                  <StudioSlider
-                    label="Pitch / Tone"
-                    hint="Đổi tone giữ nguyên âm sắc tự nhiên"
-                    value={params.pitchSemitones}
-                    min={-6}
-                    max={6}
-                    step={0.5}
-                    formatValue={formatPitch}
-                    onChange={(v) => updateParam('pitchSemitones', v)}
-                    onChangeComplete={commitPendingHistory}
-                  />
-                  <View style={styles.divider} />
-                  <StudioSlider
-                    label="Độ vang (Reverb)"
-                    value={params.reverb}
-                    min={0}
-                    max={100}
-                    step={2}
-                    unit="%"
-                    onChange={(v) => updateParam('reverb', v)}
-                    onChangeComplete={commitPendingHistory}
-                  />
-                </View>
-
-                {/* Single Streamlined Entry Bar to Deep Controls Bottom Sheet */}
-                <Pressable
-                  onPress={() => openDeepSheet('tone')}
-                  style={({ pressed }) => [styles.deepBar, pressed && { opacity: 0.78 }]}
-                >
-                  <View style={styles.deepBarIcon}>
-                    <Ionicons name="options-outline" size={20} color={COLORS.accent} />
-                  </View>
-                  <View style={styles.deepBarMeta}>
-                    <Text style={styles.deepBarTitle}>Tinh chỉnh chuyên sâu</Text>
-                    <Text style={styles.deepBarSub} numberOfLines={1}>
-                      {`Ồn ${params.denoise}% · Vang ${params.dereverb}% · Doubler ${params.doubler}% · Echo ${params.echo}%${beat ? ' · Beat' : ''}`}
-                    </Text>
-                  </View>
-                  <Ionicons name="chevron-forward" size={20} color={COLORS.labelTertiary} />
-                </Pressable>
+                <StudioEditorDock
+                  presets={allPresets}
+                  customPresetsCount={customPresets.length}
+                  params={params}
+                  beat={beat}
+                  trimStartText={trimStartText}
+                  trimEndText={trimEndText}
+                  aiCapabilities={aiCapabilities}
+                  onSelectPreset={handleSelectPreset}
+                  onOpenSavePreset={() => setSavePresetModalOpen(true)}
+                  onUpdateParam={updateParam}
+                  onCommitHistory={commitPendingHistory}
+                  onPitchCommit={handlePitchCommit}
+                  onIsolateToggle={handleIsolateToggle}
+                  onSelectBeat={(nextBeat) => setBeat(nextBeat)}
+                  onTrimStartChange={handleTrimStartTextChange}
+                  onTrimEndChange={handleTrimEndTextChange}
+                  onResetPreset={handleResetPreset}
+                />
               </>
             ) : null}
 
@@ -1013,33 +1043,6 @@ export function StudioScreen() {
         </GlassSurface>
       </View>
 
-      {/* Streamlined Deep Controls Bottom Sheet */}
-      <StudioBottomSheet
-        visible={sheetOpen}
-        section={sheetSection}
-        params={params}
-        beat={beat}
-        trimStartText={trimStartText}
-        trimEndText={trimEndText}
-        aiCapabilities={aiCapabilities}
-        previewLoading={previewLoading}
-        previewDirty={previewDirty}
-        isPlaying={isPlaying}
-        hasMedia={Boolean(media)}
-        onChangeSection={setSheetSection}
-        onUpdateParam={updateParam}
-        onCommitHistory={commitPendingHistory}
-        onSelectBeat={(nextBeat) => {
-          setBeat(nextBeat);
-          if (previewResult) setPreviewDirty(true);
-        }}
-        onTrimStartChange={handleTrimStartTextChange}
-        onTrimEndChange={handleTrimEndTextChange}
-        onResetPreset={handleResetPreset}
-        onSmartPlay={handleSmartPlay}
-        onClose={() => setSheetOpen(false)}
-      />
-
       {/* Export Bottom Sheet */}
       <ExportSheet
         visible={exportOpen}
@@ -1094,7 +1097,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   scrollContent: {
-    paddingHorizontal: 16,
+    paddingHorizontal: 14,
     alignItems: 'center',
   },
   innerContainer: {
@@ -1115,7 +1118,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
+    paddingHorizontal: 14,
     maxWidth: 752,
     width: '100%',
     alignSelf: 'center',
@@ -1159,9 +1162,6 @@ const styles = StyleSheet.create({
   disabledIcon: {
     opacity: 0.32,
   },
-  disabledBtn: {
-    opacity: 0.45,
-  },
   exportBtn: {
     minWidth: TOUCH.minSize,
     minHeight: TOUCH.minSize,
@@ -1189,7 +1189,7 @@ const styles = StyleSheet.create({
     borderColor: COLORS.accentBorder,
     borderRadius: RADIUS.card,
     paddingHorizontal: 14,
-    marginBottom: 12,
+    marginBottom: 10,
     ...SQUIRCLE,
   },
   updateBannerText: {
@@ -1210,48 +1210,13 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.warningSoft,
     borderRadius: RADIUS.card,
     paddingHorizontal: 14,
-    marginBottom: 12,
+    marginBottom: 10,
     ...SQUIRCLE,
   },
   offlineBannerText: {
     ...TYPE.footnote,
     color: '#FFE57F',
     flex: 1,
-  },
-  transportRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: TOUCH.gap,
-    marginTop: 14,
-    marginBottom: 20,
-  },
-  smartPlayBtn: {
-    flex: 1,
-    minHeight: 48,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    paddingHorizontal: 16,
-    borderRadius: RADIUS.control,
-    backgroundColor: COLORS.accentFill,
-    ...SQUIRCLE,
-  },
-  smartPlayText: {
-    ...TYPE.subheadline,
-    color: '#FFFFFF',
-    fontWeight: '700',
-  },
-  transportIconBtn: {
-    width: TOUCH.minSize,
-    height: TOUCH.minSize,
-    borderRadius: RADIUS.control,
-    backgroundColor: COLORS.surface,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: COLORS.hairline,
-    alignItems: 'center',
-    justifyContent: 'center',
-    ...SQUIRCLE,
   },
   errorBox: {
     flexDirection: 'row',
@@ -1260,103 +1225,13 @@ const styles = StyleSheet.create({
     padding: 12,
     borderRadius: RADIUS.control,
     backgroundColor: COLORS.recordRedSoft,
-    marginBottom: 14,
+    marginTop: 12,
     ...SQUIRCLE,
   },
   errorText: {
     ...TYPE.footnote,
     color: '#FFB4AE',
     flex: 1,
-  },
-  sectionLabel: {
-    ...TYPE.caption,
-    color: COLORS.labelTertiary,
-    fontWeight: '600',
-    letterSpacing: 0.6,
-    marginBottom: 8,
-    marginLeft: 2,
-  },
-  presetHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 8,
-  },
-  managePresetsText: {
-    ...TYPE.caption,
-    color: COLORS.accent,
-    fontWeight: '600',
-  },
-  presetRow: {
-    paddingBottom: 18,
-  },
-  addPresetChip: {
-    minHeight: TOUCH.minSize,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 5,
-    paddingHorizontal: 14,
-    borderRadius: RADIUS.control,
-    backgroundColor: COLORS.accentSoft,
-    borderWidth: 1,
-    borderColor: COLORS.accentBorder,
-    ...SQUIRCLE,
-  },
-  addPresetText: {
-    ...TYPE.subheadline,
-    color: COLORS.accent,
-    fontWeight: '600',
-  },
-  coreCard: {
-    backgroundColor: COLORS.surface,
-    borderRadius: RADIUS.card,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: COLORS.hairline,
-    padding: 14,
-    marginBottom: 18,
-    ...SQUIRCLE,
-  },
-  divider: {
-    height: StyleSheet.hairlineWidth,
-    backgroundColor: COLORS.hairline,
-    marginVertical: 8,
-  },
-  deepBar: {
-    minHeight: 60,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: RADIUS.card,
-    backgroundColor: COLORS.surface,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: COLORS.hairline,
-    ...SQUIRCLE,
-  },
-  deepBarIcon: {
-    width: 40,
-    height: 40,
-    borderRadius: RADIUS.control,
-    backgroundColor: COLORS.accentSoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-    ...SQUIRCLE,
-  },
-  deepBarMeta: {
-    flex: 1,
-  },
-  deepBarTitle: {
-    ...TYPE.subheadline,
-    color: COLORS.label,
-    fontWeight: '600',
-  },
-  deepBarSub: {
-    ...TYPE.caption,
-    ...TYPE.mono,
-    color: COLORS.labelSecondary,
-    marginTop: 2,
   },
   tabBar: {
     position: 'absolute',

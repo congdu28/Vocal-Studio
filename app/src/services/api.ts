@@ -19,11 +19,14 @@ import {
 import {
   isCancelledError,
   isLocalEngineSupported,
+  localPrepareBeatAudio,
+  localPrepareRealtimeAudio,
   localPreview,
   localProbe,
   localRender,
   localRenderVisualizer,
   localSeparate,
+  PrepareRealtimeAudioResult,
   ProcessingCancelledError,
 } from './localEngine';
 
@@ -396,6 +399,78 @@ export async function requestVisualizer(options: {
     ...data,
     downloadUrl: `${clean}${data.downloadUrl}`,
   };
+}
+
+export async function requestPrepareRealtimeAudio(options: {
+  engineMode?: EngineMode;
+  serverUrl: string;
+  media: SelectedMedia;
+  pitchSemitones?: number;
+  isolateVocal?: boolean;
+  onProgress?: (p: ProcessingProgress) => void;
+  onCancelReady?: (cancelFn: () => void) => void;
+}): Promise<PrepareRealtimeAudioResult> {
+  const mode = options.engineMode ?? getDefaultEngineMode();
+  if (mode === 'local' && isLocalEngineSupported) {
+    return await localPrepareRealtimeAudio({
+      media: options.media,
+      pitchSemitones: options.pitchSemitones,
+      isolateVocal: options.isolateVocal,
+      onProgress: options.onProgress,
+      onCancelReady: options.onCancelReady,
+    });
+  }
+
+  const pitch = Number(options.pitchSemitones) || 0;
+  const needsServer =
+    Math.abs(pitch) >= 0.05 || Boolean(options.isolateVocal) || options.media.isVideo;
+
+  if (!needsServer && Platform.OS === 'web') {
+    return {
+      probe: {
+        duration: options.media.durationSec || 0,
+        hasVideo: options.media.isVideo,
+        hasAudio: true,
+        width: 0,
+        height: 0,
+        audioCodec: null,
+        videoCodec: null,
+      },
+      vocalAudioUri: options.media.uri,
+      beatAudioUri: null,
+    };
+  }
+
+  const clean = options.serverUrl.trim().replace(/\/+$/, '');
+  const formData = new FormData();
+  await appendMediaToFormData(formData, 'media', options.media);
+  formData.append('pitchSemitones', String(pitch));
+  formData.append('isolateVocal', options.isolateVocal ? 'true' : 'false');
+
+  const data = await postMultipartJson<{
+    probe: PrepareRealtimeAudioResult['probe'];
+    vocalAudioUrl: string;
+    beatAudioUrl: string | null;
+  }>(`${clean}/api/prepare-audio`, formData, {
+    onProgress: options.onProgress,
+    onCancelReady: options.onCancelReady,
+  });
+  return {
+    probe: data.probe,
+    vocalAudioUri: `${clean}${data.vocalAudioUrl}`,
+    beatAudioUri: data.beatAudioUrl ? `${clean}${data.beatAudioUrl}` : null,
+  };
+}
+
+export async function requestPrepareBeatAudio(options: {
+  engineMode?: EngineMode;
+  beat: SelectedMedia;
+}): Promise<string> {
+  const mode = options.engineMode ?? getDefaultEngineMode();
+  if (mode === 'local' && isLocalEngineSupported) {
+    return await localPrepareBeatAudio(options.beat);
+  }
+  return options.beat.uri;
 }
 
 /**

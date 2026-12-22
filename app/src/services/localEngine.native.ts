@@ -885,3 +885,166 @@ export async function localRenderVisualizer(options: {
     format: 'mp4',
   };
 }
+
+export interface PrepareRealtimeAudioResult {
+  probe: ProbeInfo;
+  vocalAudioUri: string;
+  beatAudioUri: string | null;
+}
+
+/**
+ * Tách nhanh toàn bộ audio gốc sang MP3 nhẹ (tùy chọn Pitch/Tone hoặc Tách giọng loa)
+ * để nạp vào bộ xử lý Realtime Web Audio — KHÔNG giới hạn 15 giây!
+ */
+export async function localPrepareRealtimeAudio(options: {
+  media: SelectedMedia;
+  pitchSemitones?: number;
+  isolateVocal?: boolean;
+  onProgress?: (p: ProcessingProgress) => void;
+  onCancelReady?: (cancelFn: () => void) => void;
+}): Promise<PrepareRealtimeAudioResult> {
+  const cancelState = createCancelController(options.onCancelReady);
+  const probe = await probePath(options.media.uri);
+  if (!probe.hasAudio) {
+    throw new Error('Tệp này không có kênh âm thanh để chỉnh sửa.');
+  }
+
+  const dur = probe.duration || 60;
+  // Tự động chọn bitrate hợp lý để giải mã nhanh & tiết kiệm RAM với video dài
+  const sampleRate = dur <= 360 ? '44100' : dur <= 600 ? '32000' : '22050';
+  const bitrate = dur <= 360 ? '128k' : dur <= 600 ? '96k' : '64k';
+
+  const pitch = Number(options.pitchSemitones) || 0;
+  const hasPitch = Math.abs(pitch) >= 0.05;
+  const pitchFilter = hasPitch
+    ? (() => {
+        const ratio = Math.pow(2, pitch / 12);
+        const invTempo = 1 / ratio;
+        const targetRate = Math.round(44100 * ratio);
+        return `asetrate=${targetRate},aresample=44100,atempo=${invTempo.toFixed(5)}`;
+      })()
+    : null;
+
+  const id = makeId();
+  const vocalFile = makeCacheFile(`rt_vocal_${id}.mp3`);
+  safeDeleteFile(vocalFile);
+  let beatFile: ExpoFile | null = null;
+  const tempFiles: ExpoFile[] = [];
+
+  try {
+    if (options.isolateVocal) {
+      const sep = await runLocalSeparateInternal({
+        media: options.media,
+        outputFormat: 'wav',
+        onProgress: options.onProgress,
+        cancelState,
+        fractionRange: [0, 0.72],
+      });
+      const sepVocal = makeCacheFile(sep.vocalFilename);
+      const sepBeat = makeCacheFile(sep.beatFilename);
+      tempFiles.push(sepVocal, sepBeat);
+
+      const vocalArgs = ['-y', '-i', sepVocal.uri, '-vn'];
+      if (pitchFilter) vocalArgs.push('-af', pitchFilter);
+      vocalArgs.push(
+        '-c:a',
+        'libmp3lame',
+        '-b:a',
+        bitrate,
+        '-ar',
+        sampleRate,
+        '-ac',
+        '2',
+        vocalFile.uri
+      );
+      await runFFmpeg(vocalArgs, 'chuẩn bị vocal realtime', {
+        expectedDurationSec: dur,
+        fractionRange: [0.72, 0.88],
+        stage: hasPitch ? 'Đang đổi tone & tối ưu vocal...' : 'Đang nạp vocal realtime...',
+        onProgress: options.onProgress,
+        cancelState,
+      });
+
+      beatFile = makeCacheFile(`rt_beat_${id}.mp3`);
+      safeDeleteFile(beatFile);
+      await runFFmpeg(
+        [
+          '-y',
+          '-i',
+          sepBeat.uri,
+          '-vn',
+          '-c:a',
+          'libmp3lame',
+          '-b:a',
+          bitrate,
+          '-ar',
+          sampleRate,
+          '-ac',
+          '2',
+          beatFile.uri,
+        ],
+        'chuẩn bị beat realtime',
+        {
+          expectedDurationSec: dur,
+          fractionRange: [0.88, 1],
+          stage: 'Đang nạp nhạc nền realtime...',
+          onProgress: options.onProgress,
+          cancelState,
+        }
+      );
+    } else {
+      const args = ['-y', '-i', options.media.uri, '-vn'];
+      if (pitchFilter) args.push('-af', pitchFilter);
+      args.push(
+        '-c:a',
+        'libmp3lame',
+        '-b:a',
+        bitrate,
+        '-ar',
+        sampleRate,
+        '-ac',
+        '2',
+        vocalFile.uri
+      );
+      await runFFmpeg(args, 'chuẩn bị âm thanh realtime', {
+        expectedDurationSec: dur,
+        fractionRange: [0, 1],
+        stage: hasPitch ? 'Đang đổi tone toàn bài...' : 'Đang tách âm thanh để nghe realtime...',
+        onProgress: options.onProgress,
+        cancelState,
+      });
+    }
+  } catch (err) {
+    safeDeleteFile(vocalFile);
+    if (beatFile) safeDeleteFile(beatFile);
+    throw err;
+  } finally {
+    tempFiles.forEach(safeDeleteFile);
+  }
+
+  return {
+    probe,
+    vocalAudioUri: vocalFile.uri,
+    beatAudioUri: beatFile ? beatFile.uri : null,
+  };
+}
+
+/**
+ * Chuyển mọi định dạng file Beat (.flac, .ogg, .wma, .amr...) sang MP3 chuẩn để Web Audio giải mã tức thì.
+ */
+export async function localPrepareBeatAudio(beat: SelectedMedia): Promise<string> {
+  const probe = await probePath(beat.uri);
+  if (!probe.hasAudio) {
+    throw new Error('File Beat không có kênh âm thanh hợp lệ.');
+  }
+  const dur = probe.duration || 60;
+  const sampleRate = dur <= 360 ? '44100' : '32000';
+  const bitrate = dur <= 360 ? '128k' : '96k';
+  const beatFile = makeCacheFile(`rt_beat_${makeId()}.mp3`);
+  safeDeleteFile(beatFile);
+  await runFFmpeg(
+    ['-y', '-i', beat.uri, '-vn', '-c:a', 'libmp3lame', '-b:a', bitrate, '-ar', sampleRate, '-ac', '2', beatFile.uri],
+    'nạp beat karaoke'
+  );
+  return beatFile.uri;
+}

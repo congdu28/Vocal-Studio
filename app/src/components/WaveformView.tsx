@@ -1,5 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   LayoutChangeEvent,
   PanResponder,
   Pressable,
@@ -9,34 +10,25 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { COLORS, RADIUS, SQUIRCLE, TOUCH, TYPE } from '../constants/theme';
-import { SelectedMedia } from '../types/studio';
+import { RealtimeMonitorMode } from '../audio/realtimeDspSource';
 import { formatSeconds } from '../utils/format';
 
 interface WaveformViewProps {
-  media: SelectedMedia | null;
+  mediaName: string;
   peaks: number[] | null;
   durationSec: number;
-  /** Tiến độ phát 0..1 khi đang nghe thử */
-  playProgress: number;
-  /** Thời gian hiện tại (giây) */
   currentTimeSec: number;
-  /** Vị trí bắt đầu đoạn preview 15s (giây) */
-  previewStartSec: number;
-  /** Khoảng cắt (giây). trimEndSec === 0 nghĩa là đến cuối file. */
   trimStartSec: number;
   trimEndSec: number;
-  hasPreview: boolean;
-  previewDirty: boolean;
-  previewMode: 'before' | 'after';
   isPlaying: boolean;
-  onSwitchPreviewMode: (mode: 'before' | 'after') => void;
-  onScrubRatio: (ratio: number) => void;
+  isReady: boolean;
+  preparing: boolean;
+  monitorMode: RealtimeMonitorMode;
+  onTogglePlay: () => void;
+  onSkipBy: (deltaSec: number) => void;
+  onSeekSec: (sec: number) => void;
   onChangeTrim: (startSec: number, endSec: number) => void;
   onCommitTrim: () => void;
-  onPickMedia: () => void;
-  onPickVideo: () => void;
-  onGoRecord: () => void;
-  onClearMedia: () => void;
 }
 
 const BAR_COUNT = 72;
@@ -55,27 +47,26 @@ function buildPlaceholderPeaks(seed = 1): number[] {
   return arr;
 }
 
+/**
+ * Full-length interactive Timeline + Pro Transport (-5s | Play/Pause | +5s) + Visual Trim Handles.
+ * Scrubbing seeks both the full video player and realtime audio engine instantly.
+ */
 export function WaveformView({
-  media,
+  mediaName,
   peaks,
   durationSec,
-  playProgress,
   currentTimeSec,
-  previewStartSec,
   trimStartSec,
   trimEndSec,
-  hasPreview,
-  previewDirty,
-  previewMode,
   isPlaying,
-  onSwitchPreviewMode,
-  onScrubRatio,
+  isReady,
+  preparing,
+  monitorMode,
+  onTogglePlay,
+  onSkipBy,
+  onSeekSec,
   onChangeTrim,
   onCommitTrim,
-  onPickMedia,
-  onPickVideo,
-  onGoRecord,
-  onClearMedia,
 }: WaveformViewProps) {
   const [stageWidth, setStageWidth] = useState(0);
   const [trimMode, setTrimMode] = useState(false);
@@ -98,13 +89,15 @@ export function WaveformView({
   const trimStartRatio = durationSec > 0 ? Math.max(0, Math.min(1, trimStartSec / durationSec)) : 0;
   const trimEndRatio =
     durationSec > 0 ? Math.max(trimStartRatio, Math.min(1, effectiveTrimEnd / durationSec)) : 1;
+  const playRatio =
+    durationSec > 0 ? Math.max(0, Math.min(1, currentTimeSec / durationSec)) : 0;
 
   const trimStateRef = useRef({ startSec: trimStartSec, endSec: effectiveTrimEnd, endRaw: trimEndSec });
   trimStateRef.current = { startSec: trimStartSec, endSec: effectiveTrimEnd, endRaw: trimEndSec };
 
   const activeHandleRef = useRef<'start' | 'end' | null>(null);
-  const onScrubRef = useRef(onScrubRatio);
-  onScrubRef.current = onScrubRatio;
+  const onSeekRef = useRef(onSeekSec);
+  onSeekRef.current = onSeekSec;
   const onChangeTrimRef = useRef(onChangeTrim);
   onChangeTrimRef.current = onChangeTrim;
   const onCommitTrimRef = useRef(onCommitTrim);
@@ -112,26 +105,19 @@ export function WaveformView({
 
   const displayPeaks = useMemo(() => {
     if (Array.isArray(peaks) && peaks.length >= 24) return peaks;
-    const seed = media ? media.name.length * 0.7 : 2.1;
-    return buildPlaceholderPeaks(seed);
-  }, [peaks, media?.name]);
-
-  const activeRatio = hasPreview
-    ? Math.max(0, Math.min(1, playProgress))
-    : durationSec > 0
-      ? Math.max(0, Math.min(1, previewStartSec / Math.max(1, durationSec)))
-      : 0;
+    return buildPlaceholderPeaks(mediaName.length * 0.7 || 2.1);
+  }, [peaks, mediaName]);
 
   const panResponder = useRef(
     PanResponder.create({
       onStartShouldSetPanResponder: () => true,
       onMoveShouldSetPanResponder: () => true,
-      onPanResponderTerminationRequest: () => !trimModeRef.current,
+      onPanResponderTerminationRequest: () => false,
       onPanResponderGrant: (evt) => {
         const w = stageWidthRef.current;
-        if (w <= 0) return;
-        const r = Math.max(0, Math.min(1, evt.nativeEvent.locationX / w));
         const dur = durationRef.current;
+        if (w <= 0 || dur <= 0) return;
+        const r = Math.max(0, Math.min(1, evt.nativeEvent.locationX / w));
 
         if (trimModeRef.current && dur > 1.5) {
           const cur = trimStateRef.current;
@@ -155,13 +141,13 @@ export function WaveformView({
         }
 
         activeHandleRef.current = null;
-        onScrubRef.current(r);
+        onSeekRef.current(Number((r * dur).toFixed(2)));
       },
       onPanResponderMove: (evt) => {
         const w = stageWidthRef.current;
-        if (w <= 0) return;
-        const r = Math.max(0, Math.min(1, evt.nativeEvent.locationX / w));
         const dur = durationRef.current;
+        if (w <= 0 || dur <= 0) return;
+        const r = Math.max(0, Math.min(1, evt.nativeEvent.locationX / w));
 
         if (trimModeRef.current && dur > 1.5 && activeHandleRef.current) {
           const cur = trimStateRef.current;
@@ -178,7 +164,7 @@ export function WaveformView({
           return;
         }
 
-        onScrubRef.current(r);
+        onSeekRef.current(Number((r * dur).toFixed(2)));
       },
       onPanResponderRelease: () => {
         if (trimModeRef.current && activeHandleRef.current) {
@@ -198,99 +184,78 @@ export function WaveformView({
     setStageWidth(w);
   };
 
-  if (!media) {
-    return (
-      <View style={styles.stage}>
-        <View style={styles.emptyWaveBg} pointerEvents="none">
-          {displayPeaks.map((h, i) => (
-            <View
-              key={i}
-              style={[
-                styles.emptyBar,
-                { height: `${Math.round(h * 72)}%` },
-              ]}
-            />
-          ))}
-        </View>
-
-        <View style={styles.emptyOverlay}>
-          <Text style={styles.emptyTitle}>Sẵn sàng tối ưu giọng hát</Text>
-          <Text style={styles.emptySub}>
-            Nhận mọi định dạng nhạc & video (MP4, MKV, MOV, AVI, MP3, FLAC, OGG, M4A, WAV...)
-          </Text>
-
-          <View style={styles.emptyActions}>
-            <Pressable
-              onPress={onPickMedia}
-              style={({ pressed }) => [
-                styles.emptyPrimaryBtn,
-                pressed && { opacity: 0.85 },
-              ]}
-            >
-              <Ionicons name="folder-open-outline" size={20} color="#FFFFFF" />
-              <Text style={styles.emptyPrimaryText}>Chọn mọi file</Text>
-            </Pressable>
-
-            <Pressable
-              onPress={onPickVideo}
-              style={({ pressed }) => [
-                styles.emptySecondaryBtn,
-                pressed && { opacity: 0.85 },
-              ]}
-            >
-              <Ionicons name="images-outline" size={20} color={COLORS.label} />
-              <Text style={styles.emptySecondaryText}>Thư viện</Text>
-            </Pressable>
-
-            <Pressable
-              onPress={onGoRecord}
-              style={({ pressed }) => [
-                styles.emptySecondaryBtn,
-                pressed && { opacity: 0.85 },
-              ]}
-            >
-              <Ionicons name="mic-outline" size={20} color={COLORS.recordRed} />
-              <Text style={styles.emptySecondaryText}>Thu Âm</Text>
-            </Pressable>
-          </View>
-        </View>
-      </View>
-    );
-  }
-
   const keptDuration = Math.max(0, effectiveTrimEnd - trimStartSec);
   const leftHandleX = stageWidth * trimStartRatio;
   const rightHandleX = stageWidth * trimEndRatio;
 
   return (
-    <View style={styles.stage}>
-      {/* Top Info Row */}
-      <View style={styles.topRow}>
-        <View style={styles.fileBadge}>
-          <Ionicons
-            name={media.isVideo ? 'videocam-outline' : 'musical-note-outline'}
-            size={16}
-            color={COLORS.accent}
-          />
-          <Text style={styles.fileName} numberOfLines={1}>
-            {media.name}
-          </Text>
-          {hasPreview && previewDirty ? (
-            <View style={styles.dirtyPill}>
-              <Text style={styles.dirtyText}>Đã đổi</Text>
-            </View>
-          ) : null}
+    <View style={styles.timelineCard}>
+      {/* Pro Transport & Timecode Row */}
+      <View style={styles.transportRow}>
+        <Text style={styles.timeMono}>{formatSeconds(currentTimeSec)}</Text>
+
+        <View style={styles.transportCenter}>
+          <Pressable
+            onPress={() => onSkipBy(-5)}
+            disabled={!isReady}
+            accessibilityLabel="Tua lùi 5 giây"
+            style={({ pressed }) => [
+              styles.skipBtn,
+              !isReady && styles.disabled,
+              pressed && { opacity: 0.72 },
+            ]}
+          >
+            <Ionicons name="play-back-outline" size={18} color={COLORS.label} />
+          </Pressable>
+
+          <Pressable
+            onPress={onTogglePlay}
+            disabled={!isReady && !preparing}
+            accessibilityLabel={isPlaying ? 'Tạm dừng' : 'Phát'}
+            style={({ pressed }) => [
+              styles.playCircle,
+              (!isReady && !preparing) && styles.disabled,
+              pressed && { opacity: 0.85 },
+            ]}
+          >
+            {preparing && !isReady ? (
+              <ActivityIndicator size="small" color="#FFFFFF" />
+            ) : (
+              <Ionicons
+                name={isPlaying ? 'pause' : 'play'}
+                size={22}
+                color="#FFFFFF"
+                style={!isPlaying ? { marginLeft: 2 } : undefined}
+              />
+            )}
+          </Pressable>
+
+          <Pressable
+            onPress={() => onSkipBy(5)}
+            disabled={!isReady}
+            accessibilityLabel="Tua tới 5 giây"
+            style={({ pressed }) => [
+              styles.skipBtn,
+              !isReady && styles.disabled,
+              pressed && { opacity: 0.72 },
+            ]}
+          >
+            <Ionicons name="play-forward-outline" size={18} color={COLORS.label} />
+          </Pressable>
         </View>
 
-        <View style={styles.topActions}>
+        <View style={styles.rightCluster}>
+          <Text style={styles.timeMonoRight}>
+            {durationSec > 0 ? formatSeconds(durationSec) : '--:--'}
+          </Text>
           {durationSec > 1.5 ? (
             <Pressable
               onPress={() => setTrimMode((prev) => !prev)}
-              accessibilityLabel={trimMode ? 'Tắt chế độ cắt đoạn' : 'Bật cắt đoạn trên sóng âm'}
+              accessibilityLabel={trimMode ? 'Xong cắt đoạn' : 'Cắt đoạn trên sóng âm'}
               style={({ pressed }) => [
-                styles.trimToggleBtn,
-                (trimMode || hasTrim) && styles.trimToggleBtnActive,
-                pressed && { opacity: 0.78 },
+                styles.trimBtn,
+                (trimMode || hasTrim) && styles.trimBtnActive,
+                pressed && { opacity: 0.75 },
               ]}
             >
               <Ionicons
@@ -298,31 +263,12 @@ export function WaveformView({
                 size={16}
                 color={trimMode || hasTrim ? COLORS.accent : COLORS.labelSecondary}
               />
-              <Text
-                style={[
-                  styles.trimToggleText,
-                  (trimMode || hasTrim) && styles.trimToggleTextActive,
-                ]}
-              >
-                {trimMode ? 'Xong' : hasTrim ? 'Đã cắt' : 'Cắt'}
-              </Text>
             </Pressable>
           ) : null}
-
-          <Pressable
-            onPress={() => {
-              setTrimMode(false);
-              onClearMedia();
-            }}
-            accessibilityLabel="Xóa file đang chọn"
-            style={({ pressed }) => [styles.iconBtn44, pressed && { opacity: 0.7 }]}
-          >
-            <Ionicons name="close-circle-outline" size={22} color={COLORS.labelSecondary} />
-          </Pressable>
         </View>
       </View>
 
-      {/* Interactive Hero Waveform + Visual Trim Overlay */}
+      {/* Interactive Full-Length Waveform */}
       <View
         style={styles.waveTouchArea}
         onLayout={handleLayout}
@@ -331,28 +277,25 @@ export function WaveformView({
         <View style={styles.barsRow} pointerEvents="none">
           {displayPeaks.map((amp, idx) => {
             const barRatio = idx / Math.max(1, displayPeaks.length - 1);
-            const inTrimRange = !hasTrim || (barRatio >= trimStartRatio && barRatio <= trimEndRatio);
-            const isActive = barRatio <= activeRatio;
+            const inTrimRange =
+              !hasTrim || (barRatio >= trimStartRatio && barRatio <= trimEndRatio);
+            const isActive = barRatio <= playRatio;
             const barColor = !inTrimRange
-              ? '#242428'
-              : !hasPreview
+              ? '#232328'
+              : monitorMode === 'before'
                 ? isActive
+                  ? COLORS.labelSecondary
+                  : '#3A3A3C'
+                : isActive
                   ? COLORS.accent
-                  : COLORS.waveInactive
-                : previewMode === 'after'
-                  ? isActive
-                    ? COLORS.accent
-                    : COLORS.waveInactive
-                  : isActive
-                    ? COLORS.labelSecondary
-                    : '#3A3A3C';
+                  : COLORS.waveInactive;
             return (
               <View
                 key={idx}
                 style={[
                   styles.bar,
                   {
-                    height: `${Math.max(10, Math.round(amp * 94))}%`,
+                    height: `${Math.max(12, Math.round(amp * 92))}%`,
                     backgroundColor: barColor,
                   },
                 ]}
@@ -361,7 +304,6 @@ export function WaveformView({
           })}
         </View>
 
-        {/* Excluded dim overlays when trimmed or in trim mode */}
         {stageWidth > 0 && (trimMode || hasTrim) ? (
           <>
             {trimStartRatio > 0.005 ? (
@@ -391,7 +333,6 @@ export function WaveformView({
           </>
         ) : null}
 
-        {/* Left & Right Draggable Trim Handles */}
         {stageWidth > 0 && trimMode ? (
           <>
             <View
@@ -415,274 +356,133 @@ export function WaveformView({
           </>
         ) : null}
 
-        {/* Playhead line (hidden during trim drag mode) */}
         {stageWidth > 0 && !trimMode ? (
           <View
             pointerEvents="none"
             style={[
               styles.playhead,
               {
-                left: Math.max(1, Math.min(stageWidth - 3, activeRatio * stageWidth - 1)),
-                backgroundColor:
-                  hasPreview && previewMode === 'before'
-                    ? COLORS.label
-                    : COLORS.accent,
+                left: Math.max(1, Math.min(stageWidth - 3, playRatio * stageWidth - 1)),
+                backgroundColor: monitorMode === 'before' ? COLORS.label : COLORS.accent,
               },
             ]}
           />
         ) : null}
       </View>
 
-      {/* Bottom Row: Timecodes & Trim Controls or A/B Toggle */}
-      {trimMode ? (
-        <View style={styles.bottomRow}>
-          <View style={styles.trimInfoRow}>
-            <Text style={styles.trimInfoMono}>
-              {`${formatSeconds(trimStartSec)} – ${formatSeconds(effectiveTrimEnd)}`}
-            </Text>
-            <Text style={styles.trimKeptMono}>
-              {`Giữ ${formatSeconds(keptDuration)}`}
-            </Text>
+      {/* Trim readout bar (only shown when in trim mode or trimmed) */}
+      {trimMode || hasTrim ? (
+        <View style={styles.trimFooter}>
+          <Text style={styles.trimMono}>
+            {`Cắt: ${formatSeconds(trimStartSec)} – ${formatSeconds(effectiveTrimEnd)} · Giữ ${formatSeconds(keptDuration)}`}
+          </Text>
+          <View style={styles.trimFooterActions}>
+            {hasTrim ? (
+              <Pressable
+                onPress={() => {
+                  onChangeTrim(0, 0);
+                  onCommitTrim();
+                }}
+                hitSlop={8}
+              >
+                <Text style={styles.trimClearText}>Xóa cắt</Text>
+              </Pressable>
+            ) : null}
+            {trimMode ? (
+              <Pressable onPress={() => setTrimMode(false)} hitSlop={8}>
+                <Text style={styles.trimDoneText}>Xong</Text>
+              </Pressable>
+            ) : null}
           </View>
-          {hasTrim ? (
-            <Pressable
-              onPress={() => {
-                onChangeTrim(0, 0);
-                onCommitTrim();
-              }}
-              style={({ pressed }) => [styles.resetTrimBtn, pressed && { opacity: 0.75 }]}
-            >
-              <Text style={styles.resetTrimText}>Xóa cắt</Text>
-            </Pressable>
-          ) : (
-            <Text style={styles.scrubHint}>Kéo 2 thanh xanh để cắt</Text>
-          )}
         </View>
-      ) : (
-        <View style={styles.bottomRow}>
-          <Text style={styles.timeMono}>
-            {hasPreview ? formatSeconds(currentTimeSec) : formatSeconds(previewStartSec)}
-          </Text>
-
-          {hasPreview ? (
-            <View style={styles.abTrack}>
-              <Pressable
-                onPress={() => onSwitchPreviewMode('before')}
-                style={[
-                  styles.abBtn,
-                  previewMode === 'before' && styles.abBtnBeforeActive,
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.abText,
-                    previewMode === 'before' && styles.abTextActive,
-                  ]}
-                >
-                  Gốc
-                </Text>
-              </Pressable>
-              <Pressable
-                onPress={() => onSwitchPreviewMode('after')}
-                style={[
-                  styles.abBtn,
-                  previewMode === 'after' && styles.abBtnAfterActive,
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.abText,
-                    previewMode === 'after' && styles.abTextActive,
-                  ]}
-                >
-                  Studio
-                </Text>
-              </Pressable>
-            </View>
-          ) : (
-            <Text style={styles.scrubHint} numberOfLines={1}>
-              {hasTrim
-                ? `Đoạn cắt: ${formatSeconds(trimStartSec)} – ${formatSeconds(effectiveTrimEnd)}`
-                : isPlaying
-                  ? 'Đang phát'
-                  : 'Kéo trên sóng âm để chọn đoạn nghe thử'}
-            </Text>
-          )}
-
-          <Text style={styles.timeMono}>
-            {durationSec > 0 ? formatSeconds(durationSec) : '--:--'}
-          </Text>
-        </View>
-      )}
+      ) : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  stage: {
+  timelineCard: {
     backgroundColor: COLORS.stage,
     borderRadius: RADIUS.card,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: COLORS.hairline,
-    paddingHorizontal: 14,
+    paddingHorizontal: 12,
     paddingTop: 10,
-    paddingBottom: 14,
-    minHeight: 224,
-    justifyContent: 'space-between',
-    overflow: 'hidden',
-    position: 'relative',
+    paddingBottom: 12,
+    marginTop: 12,
     ...SQUIRCLE,
   },
-  emptyWaveBg: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
+  transportRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 14,
-    opacity: 0.22,
+    marginBottom: 8,
+    minHeight: 48,
   },
-  emptyBar: {
-    width: 2.5,
-    borderRadius: 2,
-    backgroundColor: COLORS.labelSecondary,
-  },
-  emptyOverlay: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingVertical: 20,
-    paddingHorizontal: 8,
-  },
-  emptyTitle: {
-    ...TYPE.headline,
-    color: COLORS.label,
-    textAlign: 'center',
-    marginBottom: 6,
-  },
-  emptySub: {
-    ...TYPE.subheadline,
+  timeMono: {
+    ...TYPE.caption,
+    ...TYPE.mono,
     color: COLORS.labelSecondary,
-    textAlign: 'center',
-    marginBottom: 20,
+    minWidth: 44,
   },
-  emptyActions: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'center',
-    gap: TOUCH.gap,
+  timeMonoRight: {
+    ...TYPE.caption,
+    ...TYPE.mono,
+    color: COLORS.labelSecondary,
+    textAlign: 'right',
   },
-  emptyPrimaryBtn: {
-    minHeight: TOUCH.minSize,
+  transportCenter: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 12,
+  },
+  skipBtn: {
+    width: TOUCH.minSize,
+    height: TOUCH.minSize,
+    borderRadius: TOUCH.minSize / 2,
+    backgroundColor: COLORS.surface,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.hairline,
+    alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
-    paddingHorizontal: 18,
-    borderRadius: RADIUS.control,
+  },
+  playCircle: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     backgroundColor: COLORS.accentFill,
-    ...SQUIRCLE,
-  },
-  emptyPrimaryText: {
-    ...TYPE.subheadline,
-    color: '#FFFFFF',
-    fontWeight: '600',
-  },
-  emptySecondaryBtn: {
-    minHeight: TOUCH.minSize,
-    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
-    paddingHorizontal: 18,
-    borderRadius: RADIUS.control,
-    backgroundColor: COLORS.surfaceElevated,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: COLORS.hairlineStrong,
-    ...SQUIRCLE,
   },
-  emptySecondaryText: {
-    ...TYPE.subheadline,
-    color: COLORS.label,
-    fontWeight: '600',
+  disabled: {
+    opacity: 0.42,
   },
-  topRow: {
+  rightCluster: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-    marginBottom: 6,
+    justifyContent: 'flex-end',
+    gap: 6,
+    minWidth: 82,
   },
-  fileBadge: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  fileName: {
-    ...TYPE.subheadline,
-    color: COLORS.label,
-    fontWeight: '600',
-    flexShrink: 1,
-  },
-  dirtyPill: {
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 6,
-    backgroundColor: COLORS.accentSoft,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: COLORS.accentBorder,
-    ...SQUIRCLE,
-  },
-  dirtyText: {
-    ...TYPE.micro,
-    color: COLORS.accent,
-  },
-  topActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  trimToggleBtn: {
-    minHeight: TOUCH.minSize,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 5,
-    paddingHorizontal: 10,
+  trimBtn: {
+    width: 36,
+    height: 36,
     borderRadius: RADIUS.control,
     backgroundColor: COLORS.surface,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: COLORS.hairline,
+    alignItems: 'center',
+    justifyContent: 'center',
     ...SQUIRCLE,
   },
-  trimToggleBtnActive: {
+  trimBtnActive: {
     backgroundColor: COLORS.accentSoft,
     borderColor: COLORS.accentBorder,
   },
-  trimToggleText: {
-    ...TYPE.caption,
-    color: COLORS.labelSecondary,
-    fontWeight: '600',
-  },
-  trimToggleTextActive: {
-    color: COLORS.accent,
-  },
-  iconBtn44: {
-    width: TOUCH.minSize,
-    height: TOUCH.minSize,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: RADIUS.control,
-  },
   waveTouchArea: {
-    height: 116,
+    height: 68,
     justifyContent: 'center',
     position: 'relative',
-    marginVertical: 4,
   },
   barsRow: {
     flex: 1,
@@ -723,98 +523,45 @@ const styles = StyleSheet.create({
   },
   trimHandleGrip: {
     width: 2,
-    height: 22,
+    height: 18,
     borderRadius: 1,
     backgroundColor: '#FFFFFF',
   },
   playhead: {
     position: 'absolute',
-    top: 2,
-    bottom: 2,
+    top: 0,
+    bottom: 0,
     width: 2.5,
     borderRadius: 2,
   },
-  bottomRow: {
+  trimFooter: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 12,
-    marginTop: 6,
-    minHeight: 44,
+    marginTop: 8,
+    paddingTop: 8,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: COLORS.hairline,
   },
-  timeMono: {
-    ...TYPE.caption,
-    ...TYPE.mono,
-    color: COLORS.labelSecondary,
-    minWidth: 44,
-  },
-  trimInfoRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  trimInfoMono: {
-    ...TYPE.caption,
-    ...TYPE.mono,
-    color: COLORS.label,
-    fontWeight: '600',
-  },
-  trimKeptMono: {
+  trimMono: {
     ...TYPE.caption,
     ...TYPE.mono,
     color: COLORS.accent,
-    fontWeight: '700',
-  },
-  resetTrimBtn: {
-    minHeight: TOUCH.minSize,
-    justifyContent: 'center',
-    paddingHorizontal: 12,
-    borderRadius: RADIUS.control,
-    backgroundColor: COLORS.recordRedSoft,
-    ...SQUIRCLE,
-  },
-  resetTrimText: {
-    ...TYPE.caption,
-    color: '#FFB4AE',
     fontWeight: '600',
   },
-  scrubHint: {
-    ...TYPE.caption,
-    color: COLORS.labelTertiary,
-    flex: 1,
-    textAlign: 'center',
-  },
-  abTrack: {
+  trimFooterActions: {
     flexDirection: 'row',
-    backgroundColor: COLORS.surface,
-    borderRadius: RADIUS.control,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: COLORS.hairline,
-    padding: 3,
-    gap: 4,
-    ...SQUIRCLE,
-  },
-  abBtn: {
-    minWidth: 68,
-    minHeight: 38,
-    paddingHorizontal: 14,
-    borderRadius: 6,
     alignItems: 'center',
-    justifyContent: 'center',
-    ...SQUIRCLE,
+    gap: 14,
   },
-  abBtnBeforeActive: {
-    backgroundColor: COLORS.surfaceElevated,
-  },
-  abBtnAfterActive: {
-    backgroundColor: COLORS.accentFill,
-  },
-  abText: {
-    ...TYPE.footnote,
-    color: COLORS.labelSecondary,
+  trimClearText: {
+    ...TYPE.caption,
+    color: COLORS.dangerText,
     fontWeight: '600',
   },
-  abTextActive: {
-    color: '#FFFFFF',
+  trimDoneText: {
+    ...TYPE.caption,
+    color: COLORS.accent,
+    fontWeight: '700',
   },
 });
