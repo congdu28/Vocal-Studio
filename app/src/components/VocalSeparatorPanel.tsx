@@ -1,12 +1,19 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { COLORS, RADIUS, SQUIRCLE, TOUCH, TYPE } from '../constants/theme';
-import { AiCapabilities, EngineMode, SelectedMedia, SeparateResponse } from '../types/studio';
-import { requestSeparate, saveOrShareFile } from '../services/api';
+import {
+  AiCapabilities,
+  EngineMode,
+  ProcessingProgress,
+  SelectedMedia,
+  SeparateResponse,
+} from '../types/studio';
+import { isCancelledError, requestSeparate, saveOrShareFile } from '../services/api';
 import { formatBytes, formatSeconds } from '../utils/format';
 import { MediaPickerCard } from './MediaPickerCard';
+import { ProcessingProgressCard } from './ProcessingProgressCard';
 
 interface StemCardProps {
   title: string;
@@ -133,6 +140,8 @@ export function VocalSeparatorPanel({
 }: VocalSeparatorPanelProps) {
   const [source, setSource] = useState<SelectedMedia | null>(null);
   const [loading, setLoading] = useState(false);
+  const [progress, setProgress] = useState<ProcessingProgress | null>(null);
+  const cancelRef = useRef<(() => void) | null>(null);
   const [result, setResult] = useState<SeparateResponse | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -149,19 +158,29 @@ export function VocalSeparatorPanel({
       return;
     }
     setLoading(true);
+    setProgress({ fraction: 0, percent: 0, speed: 0, stage: 'Đang chuẩn bị tách giọng...' });
     setErrorMsg(null);
     setResult(null);
+    cancelRef.current = null;
     try {
       const res = await requestSeparate({
         engineMode,
         serverUrl,
         media: source,
         outputFormat: 'mp3',
+        onProgress: setProgress,
+        onCancelReady: (fn) => {
+          cancelRef.current = fn;
+        },
       });
       setResult(res);
     } catch (err: any) {
-      setErrorMsg(err?.message || 'Lỗi tách giọng / beat.');
+      if (!isCancelledError(err)) {
+        setErrorMsg(err?.message || 'Lỗi tách giọng / beat.');
+      }
     } finally {
+      cancelRef.current = null;
+      setProgress(null);
       setLoading(false);
     }
   };
@@ -201,24 +220,26 @@ export function VocalSeparatorPanel({
         </View>
       ) : null}
 
-      <Pressable
-        onPress={handleSeparate}
-        disabled={loading || !source}
-        style={({ pressed }) => [
-          styles.sepBtn,
-          (loading || !source) && { opacity: 0.5 },
-          pressed && { opacity: 0.85 },
-        ]}
-      >
-        {loading ? (
-          <ActivityIndicator size="small" color="#FFFFFF" />
-        ) : (
+      {loading ? (
+        <ProcessingProgressCard
+          progress={progress}
+          fallbackLabel="Đang tách Giọng & Beat..."
+          onCancel={() => cancelRef.current?.()}
+        />
+      ) : (
+        <Pressable
+          onPress={handleSeparate}
+          disabled={!source}
+          style={({ pressed }) => [
+            styles.sepBtn,
+            !source && { opacity: 0.5 },
+            pressed && { opacity: 0.85 },
+          ]}
+        >
           <Ionicons name="git-branch-outline" size={20} color="#FFFFFF" />
-        )}
-        <Text style={styles.sepBtnText}>
-          {loading ? 'Đang tách Giọng & Beat...' : 'Tách Giọng & Beat'}
-        </Text>
-      </Pressable>
+          <Text style={styles.sepBtnText}>Tách Giọng & Beat</Text>
+        </Pressable>
+      )}
 
       {result ? (
         <View style={styles.resultsWrap}>

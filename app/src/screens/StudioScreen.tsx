@@ -14,32 +14,42 @@ import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { COLORS, RADIUS, SQUIRCLE, TOUCH, TYPE } from '../constants/theme';
 import { INITIAL_PARAMS, PRESETS } from '../constants/presets';
 import { APP_VERSION } from '../constants/version';
-import { pickAnyMediaFile, pickVideoFromGallery } from '../utils/media';
+import { pickAnyMediaFile, pickImageFromGallery, pickVideoFromGallery } from '../utils/media';
 import {
   AiCapabilities,
   EngineMode,
   OutputFormat,
   PreviewResponse,
+  ProcessingProgress,
   ReleaseInfo,
   RenderResponse,
   SelectedMedia,
   StudioParams,
   StudioPreset,
   StudioTab,
+  VisualizerStyle,
 } from '../types/studio';
 import {
   checkHealth,
   getDefaultEngineMode,
   getDefaultServerUrl,
+  isCancelledError,
   isLocalEngineSupported,
   loadSavedEngineMode,
   loadSavedServerUrl,
   requestPreview,
   requestProbe,
   requestRender,
+  requestVisualizer,
   saveEngineMode,
   saveServerUrl,
 } from '../services/api';
+import { cleanupOldStudioCache } from '../services/cacheManager';
+import {
+  deleteCustomPreset,
+  loadCustomPresets,
+  saveCustomPreset,
+} from '../services/customPresets';
 import { checkLatestRelease } from '../services/updater';
 import { GlassSurface } from '../components/GlassSurface';
 import { WaveformView } from '../components/WaveformView';
@@ -47,6 +57,8 @@ import { PresetCard } from '../components/PresetCard';
 import { StudioSlider } from '../components/StudioSlider';
 import { SheetSection, StudioBottomSheet } from '../components/StudioBottomSheet';
 import { ExportSheet } from '../components/ExportSheet';
+import { SavePresetModal } from '../components/SavePresetModal';
+import { ProcessingProgressCard } from '../components/ProcessingProgressCard';
 import { RecorderStudio } from '../components/RecorderStudio';
 import { VocalSeparatorPanel } from '../components/VocalSeparatorPanel';
 import { SettingsPanel } from '../components/SettingsPanel';
@@ -78,6 +90,9 @@ export function StudioScreen() {
   const [releaseInfo, setReleaseInfo] = useState<ReleaseInfo | null>(null);
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
 
+  const [customPresets, setCustomPresets] = useState<StudioPreset[]>([]);
+  const [savePresetModalOpen, setSavePresetModalOpen] = useState(false);
+
   const [media, setMedia] = useState<SelectedMedia | null>(null);
   const [beat, setBeat] = useState<SelectedMedia | null>(null);
   const [waveformPeaks, setWaveformPeaks] = useState<number[] | null>(null);
@@ -98,14 +113,20 @@ export function StudioScreen() {
 
   const [exportOpen, setExportOpen] = useState(false);
   const [outputFormat, setOutputFormat] = useState<OutputFormat>('mp4');
+  const [visualizerStyle, setVisualizerStyle] = useState<VisualizerStyle>('wave');
+  const [visualizerBgImage, setVisualizerBgImage] = useState<SelectedMedia | null>(null);
 
   const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewProgress, setPreviewProgress] = useState<ProcessingProgress | null>(null);
+  const previewCancelRef = useRef<(() => void) | null>(null);
   const [previewResult, setPreviewResult] = useState<PreviewResponse | null>(null);
   const [previewDirty, setPreviewDirty] = useState(false);
   const [previewMode, setPreviewMode] = useState<'before' | 'after'>('after');
   const autoPlayAfterPreviewRef = useRef(false);
 
   const [renderLoading, setRenderLoading] = useState(false);
+  const [renderProgress, setRenderProgress] = useState<ProcessingProgress | null>(null);
+  const renderCancelRef = useRef<(() => void) | null>(null);
   const [renderResult, setRenderResult] = useState<RenderResponse | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -120,9 +141,16 @@ export function StudioScreen() {
   const otherPlayer = previewMode === 'after' ? beforePlayer : afterPlayer;
   const isPlaying = Boolean(beforeStatus.playing || afterStatus.playing);
 
-  // Startup: load engineMode + server URL + silent update check
+  // Startup: load engineMode + server URL + custom presets + auto cleanup >24h cache + silent update check
   useEffect(() => {
     let cancelled = false;
+    void cleanupOldStudioCache();
+
+    (async () => {
+      const savedPresets = await loadCustomPresets();
+      if (!cancelled) setCustomPresets(savedPresets);
+    })();
+
     (async () => {
       const savedMode = await loadSavedEngineMode();
       const saved = await loadSavedServerUrl();
@@ -175,6 +203,9 @@ export function StudioScreen() {
     setPreviewDirty(false);
     setRenderResult(null);
     setPreviewStart(0);
+    setTrimStartText('0');
+    setTrimEndText('0');
+    setParams((prev) => ({ ...prev, trimStart: 0, trimEnd: 0 }));
     setErrorMsg(null);
 
     if (engineMode === 'local' || serverOnline) {
@@ -291,17 +322,58 @@ export function StudioScreen() {
     setPreviewDirty(true);
   };
 
+  const allPresets = [...PRESETS, ...customPresets];
+
   const handleResetPreset = () => {
-    const current = PRESETS.find((p) => p.id === paramsRef.current.presetId) || PRESETS[0];
+    const current = allPresets.find((p) => p.id === paramsRef.current.presetId) || PRESETS[0];
     pushSnapshot(paramsRef.current);
     setParams((prev) => ({
       ...prev,
       ...current.params,
       presetId: current.id,
+      trimStart: 0,
+      trimEnd: 0,
     }));
     setTrimStartText('0');
     setTrimEndText('0');
     setPreviewDirty(true);
+  };
+
+  const handleSaveCustomPreset = async (name: string) => {
+    const { preset, presets } = await saveCustomPreset(name, buildCurrentParams());
+    setCustomPresets(presets);
+    setParams((prev) => ({ ...prev, presetId: preset.id }));
+  };
+
+  const handleDeleteCustomPreset = async (id: string) => {
+    const next = await deleteCustomPreset(id);
+    setCustomPresets(next);
+    if (paramsRef.current.presetId === id) {
+      setParams((prev) => ({ ...prev, presetId: PRESETS[0].id }));
+    }
+  };
+
+  const handleWaveformTrimChange = (startSec: number, endSec: number) => {
+    if (!pendingDragSnapshotRef.current) {
+      pendingDragSnapshotRef.current = paramsRef.current;
+    }
+    const cleanStart = Math.max(0, Number(startSec.toFixed(1)));
+    const cleanEnd = endSec > cleanStart ? Number(endSec.toFixed(1)) : 0;
+    setTrimStartText(String(cleanStart));
+    setTrimEndText(String(cleanEnd));
+    setParams((prev) => ({ ...prev, trimStart: cleanStart, trimEnd: cleanEnd }));
+  };
+
+  const handleTrimStartTextChange = (v: string) => {
+    setTrimStartText(v);
+    const num = Math.max(0, parseFloat(v.replace(',', '.')) || 0);
+    setParams((prev) => ({ ...prev, trimStart: num }));
+  };
+
+  const handleTrimEndTextChange = (v: string) => {
+    setTrimEndText(v);
+    const num = Math.max(0, parseFloat(v.replace(',', '.')) || 0);
+    setParams((prev) => ({ ...prev, trimEnd: num > prev.trimStart ? num : 0 }));
   };
 
   const buildCurrentParams = (): StudioParams => {
@@ -356,12 +428,23 @@ export function StudioScreen() {
     }
   };
 
+  const handlePickVisualizerBg = async () => {
+    try {
+      const picked = await pickImageFromGallery();
+      if (picked) setVisualizerBgImage(picked);
+    } catch (err) {
+      console.warn('Image picker error:', err);
+    }
+  };
+
   const handlePreview = async (autoPlay = true) => {
     if (!media) return;
     beforePlayer.pause();
     afterPlayer.pause();
     setErrorMsg(null);
     setPreviewLoading(true);
+    setPreviewProgress({ fraction: 0, percent: 0, speed: 0, stage: 'Đang chuẩn bị nghe thử...' });
+    previewCancelRef.current = null;
     autoPlayAfterPreviewRef.current = autoPlay;
     try {
       const res = await requestPreview({
@@ -372,6 +455,11 @@ export function StudioScreen() {
         params: buildCurrentParams(),
         previewStart,
         previewDuration: 15,
+        skipWaveform: Boolean(waveformPeaks && waveformPeaks.length >= 24),
+        onProgress: setPreviewProgress,
+        onCancelReady: (fn) => {
+          previewCancelRef.current = fn;
+        },
       });
       setPreviewResult(res);
       setPreviewDirty(false);
@@ -380,8 +468,11 @@ export function StudioScreen() {
       if (res.waveform) setWaveformPeaks(res.waveform);
       if (res.probe) {
         const actualIsVideo = Boolean(res.probe.hasVideo);
-        if (actualIsVideo) setOutputFormat('mp4');
-        else setOutputFormat((prev) => (prev === 'mp4' ? 'mp3' : prev));
+        if (actualIsVideo) {
+          setOutputFormat((prev) => (prev === 'visualizer' ? prev : 'mp4'));
+        } else {
+          setOutputFormat((prev) => (prev === 'mp4' ? 'mp3' : prev));
+        }
         setMedia((prev) =>
           prev
             ? {
@@ -394,10 +485,14 @@ export function StudioScreen() {
       }
     } catch (err: any) {
       autoPlayAfterPreviewRef.current = false;
-      const msg = err?.message || 'Không tạo được bản nghe thử.';
-      setErrorMsg(msg);
-      if (/fetch|network|abort/i.test(msg)) setServerOnline(false);
+      if (!isCancelledError(err)) {
+        const msg = err?.message || 'Không tạo được bản nghe thử.';
+        setErrorMsg(msg);
+        if (/fetch|network|abort/i.test(msg)) setServerOnline(false);
+      }
     } finally {
+      previewCancelRef.current = null;
+      setPreviewProgress(null);
       setPreviewLoading(false);
     }
   };
@@ -447,27 +542,61 @@ export function StudioScreen() {
     if (!media) return;
     setErrorMsg(null);
     setRenderLoading(true);
+    setRenderProgress({
+      fraction: 0,
+      percent: 0,
+      speed: 0,
+      stage:
+        outputFormat === 'visualizer'
+          ? 'Đang chuẩn bị Video Sóng Âm 9:16...'
+          : `Đang chuẩn bị xuất ${outputFormat.toUpperCase()}...`,
+    });
+    renderCancelRef.current = null;
     setRenderResult(null);
     try {
-      const res = await requestRender({
-        engineMode,
-        serverUrl,
-        media,
-        beat,
-        params: buildCurrentParams(),
-        outputFormat: media.isVideo
-          ? outputFormat
-          : outputFormat === 'mp4'
-            ? 'mp3'
-            : outputFormat,
-      });
+      const finalParams = buildCurrentParams();
+      const res =
+        outputFormat === 'visualizer'
+          ? await requestVisualizer({
+              engineMode,
+              serverUrl,
+              media,
+              beat,
+              bgImage: visualizerBgImage,
+              params: finalParams,
+              style: visualizerStyle,
+              onProgress: setRenderProgress,
+              onCancelReady: (fn) => {
+                renderCancelRef.current = fn;
+              },
+            })
+          : await requestRender({
+              engineMode,
+              serverUrl,
+              media,
+              beat,
+              params: finalParams,
+              outputFormat: media.isVideo
+                ? outputFormat
+                : outputFormat === 'mp4'
+                  ? 'mp3'
+                  : outputFormat,
+              onProgress: setRenderProgress,
+              onCancelReady: (fn) => {
+                renderCancelRef.current = fn;
+              },
+            });
       setRenderResult(res);
       setServerOnline(true);
     } catch (err: any) {
-      const msg = err?.message || 'Không xuất được file Studio.';
-      setErrorMsg(msg);
-      if (/fetch|network|abort/i.test(msg)) setServerOnline(false);
+      if (!isCancelledError(err)) {
+        const msg = err?.message || 'Không xuất được file Studio.';
+        setErrorMsg(msg);
+        if (/fetch|network|abort/i.test(msg)) setServerOnline(false);
+      }
     } finally {
+      renderCancelRef.current = null;
+      setRenderProgress(null);
       setRenderLoading(false);
     }
   };
@@ -564,12 +693,16 @@ export function StudioScreen() {
                   playProgress={playProgress}
                   currentTimeSec={activeStatus.currentTime || 0}
                   previewStartSec={previewStart}
+                  trimStartSec={params.trimStart}
+                  trimEndSec={params.trimEnd}
                   hasPreview={Boolean(previewResult)}
                   previewDirty={previewDirty}
                   previewMode={previewMode}
                   isPlaying={isPlaying}
                   onSwitchPreviewMode={handleSwitchPreviewMode}
                   onScrubRatio={handleScrubRatio}
+                  onChangeTrim={handleWaveformTrimChange}
+                  onCommitTrim={commitPendingHistory}
                   onPickMedia={handlePickMedia}
                   onPickVideo={handlePickVideo}
                   onGoRecord={() => setActiveTab('record')}
@@ -633,6 +766,15 @@ export function StudioScreen() {
                   </Pressable>
                 </View>
 
+                {previewLoading ? (
+                  <ProcessingProgressCard
+                    progress={previewProgress}
+                    fallbackLabel="Đang tạo bản nghe thử 15s..."
+                    onCancel={() => previewCancelRef.current?.()}
+                    compact
+                  />
+                ) : null}
+
                 {errorMsg ? (
                   <View style={styles.errorBox}>
                     <Ionicons name="alert-circle-outline" size={18} color={COLORS.dangerText} />
@@ -640,21 +782,44 @@ export function StudioScreen() {
                   </View>
                 ) : null}
 
-                {/* Presets */}
-                <Text style={styles.sectionLabel}>PRESET</Text>
+                {/* Presets (Built-in + Custom + Save button) */}
+                <View style={styles.presetHeaderRow}>
+                  <Text style={styles.sectionLabel}>PRESET</Text>
+                  {customPresets.length > 0 ? (
+                    <Pressable
+                      onPress={() => setSavePresetModalOpen(true)}
+                      hitSlop={8}
+                    >
+                      <Text style={styles.managePresetsText}>
+                        {`Quản lý (${customPresets.length})`}
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                </View>
                 <ScrollView
                   horizontal
                   showsHorizontalScrollIndicator={false}
                   contentContainerStyle={styles.presetRow}
                 >
-                  {PRESETS.map((preset) => (
+                  {allPresets.map((preset) => (
                     <PresetCard
                       key={preset.id}
                       preset={preset}
                       active={params.presetId === preset.id}
                       onPress={() => handleSelectPreset(preset)}
+                      onLongPress={
+                        preset.isCustom ? () => setSavePresetModalOpen(true) : undefined
+                      }
                     />
                   ))}
+                  <Pressable
+                    onPress={() => setSavePresetModalOpen(true)}
+                    accessibilityLabel="Lưu preset cá nhân"
+                    style={({ pressed }) => [styles.addPresetChip, pressed && { opacity: 0.78 }]}
+                  >
+                    <Ionicons name="add" size={18} color={COLORS.accent} />
+                    <Text style={styles.addPresetText}>Lưu</Text>
+                  </Pressable>
                 </ScrollView>
 
                 {/* Core Vocal Controls ONLY (Progressive Disclosure) */}
@@ -706,7 +871,7 @@ export function StudioScreen() {
                   <View style={styles.deepBarMeta}>
                     <Text style={styles.deepBarTitle}>Tinh chỉnh chuyên sâu</Text>
                     <Text style={styles.deepBarSub} numberOfLines={1}>
-                      {`Ồn ${params.denoise}% · Vang ${params.dereverb}% · Echo ${params.echo}%${beat ? ' · Beat' : ''}`}
+                      {`Ồn ${params.denoise}% · Vang ${params.dereverb}% · Doubler ${params.doubler}% · Echo ${params.echo}%${beat ? ' · Beat' : ''}`}
                     </Text>
                   </View>
                   <Ionicons name="chevron-forward" size={20} color={COLORS.labelTertiary} />
@@ -868,8 +1033,8 @@ export function StudioScreen() {
           setBeat(nextBeat);
           if (previewResult) setPreviewDirty(true);
         }}
-        onTrimStartChange={setTrimStartText}
-        onTrimEndChange={setTrimEndText}
+        onTrimStartChange={handleTrimStartTextChange}
+        onTrimEndChange={handleTrimEndTextChange}
         onResetPreset={handleResetPreset}
         onSmartPlay={handleSmartPlay}
         onClose={() => setSheetOpen(false)}
@@ -880,12 +1045,28 @@ export function StudioScreen() {
         visible={exportOpen}
         media={media}
         outputFormat={outputFormat}
+        visualizerStyle={visualizerStyle}
+        visualizerBgImage={visualizerBgImage}
         rendering={renderLoading}
+        renderProgress={renderProgress}
         renderResult={renderResult}
         errorMsg={errorMsg}
         onSelectFormat={setOutputFormat}
+        onSelectVisualizerStyle={setVisualizerStyle}
+        onPickVisualizerBg={handlePickVisualizerBg}
+        onClearVisualizerBg={() => setVisualizerBgImage(null)}
+        onCancelRender={() => renderCancelRef.current?.()}
         onRender={handleRender}
         onClose={() => setExportOpen(false)}
+      />
+
+      {/* Save & Manage Custom Presets Modal */}
+      <SavePresetModal
+        visible={savePresetModalOpen}
+        customPresets={customPresets}
+        onSave={handleSaveCustomPreset}
+        onDelete={handleDeleteCustomPreset}
+        onClose={() => setSavePresetModalOpen(false)}
       />
 
       {/* Direct In-App Update Modal */}
@@ -1095,8 +1276,37 @@ const styles = StyleSheet.create({
     marginBottom: 8,
     marginLeft: 2,
   },
+  presetHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+  },
+  managePresetsText: {
+    ...TYPE.caption,
+    color: COLORS.accent,
+    fontWeight: '600',
+  },
   presetRow: {
     paddingBottom: 18,
+  },
+  addPresetChip: {
+    minHeight: TOUCH.minSize,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingHorizontal: 14,
+    borderRadius: RADIUS.control,
+    backgroundColor: COLORS.accentSoft,
+    borderWidth: 1,
+    borderColor: COLORS.accentBorder,
+    ...SQUIRCLE,
+  },
+  addPresetText: {
+    ...TYPE.subheadline,
+    color: COLORS.accent,
+    fontWeight: '600',
   },
   coreCard: {
     backgroundColor: COLORS.surface,

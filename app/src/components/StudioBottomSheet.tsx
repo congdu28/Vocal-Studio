@@ -236,6 +236,18 @@ export function StudioBottomSheet({
               <View>
                 <View style={[styles.groupCard, { marginBottom: 14 }]}>
                   <StudioSlider
+                    label="Vocal Doubler (Dày giọng Stereo)"
+                    hint="Tách nhẹ L/R giúp giọng dày và rộng như phòng thu"
+                    value={params.doubler}
+                    min={0}
+                    max={100}
+                    step={2}
+                    unit="%"
+                    onChange={(v) => onUpdateParam('doubler', v)}
+                    onChangeComplete={onCommitHistory}
+                  />
+                  <View style={styles.divider} />
+                  <StudioSlider
                     label="Echo / Delay"
                     hint="Độ vọng nhịp 260 ms / 520 ms"
                     value={params.echo}
@@ -297,6 +309,9 @@ export function StudioBottomSheet({
 
                 <View style={styles.groupCard}>
                   <Text style={styles.trimHeading}>Cắt đoạn đầu / cuối</Text>
+                  <Text style={[styles.trimLabel, { marginBottom: 10 }]}>
+                    Hoặc kéo trực tiếp trên sóng âm bằng nút “Cắt”
+                  </Text>
                   <View style={styles.trimRow}>
                     <View style={styles.trimCol}>
                       <Text style={styles.trimLabel}>Bắt đầu (giây)</Text>

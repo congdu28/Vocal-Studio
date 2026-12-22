@@ -22,6 +22,11 @@ import {
   checkLatestRelease,
   downloadAndInstallApk,
 } from '../services/updater';
+import {
+  CacheStats,
+  clearAllStudioCache,
+  getStudioCacheStats,
+} from '../services/cacheManager';
 import { formatBytes } from '../utils/format';
 
 interface SettingsPanelProps {
@@ -54,9 +59,42 @@ export function SettingsPanel({
   const [progress, setProgress] = useState<ApkDownloadProgress | null>(null);
   const [updateMsg, setUpdateMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
+  const [cacheStats, setCacheStats] = useState<CacheStats>({ fileCount: 0, totalBytes: 0 });
+  const [clearingCache, setClearingCache] = useState(false);
+  const [cacheMsg, setCacheMsg] = useState<string | null>(null);
+
+  const refreshCacheStats = async () => {
+    const stats = await getStudioCacheStats();
+    setCacheStats(stats);
+  };
+
   useEffect(() => {
     setDraftUrl(serverUrl);
   }, [serverUrl]);
+
+  useEffect(() => {
+    if (Platform.OS !== 'web') {
+      void refreshCacheStats();
+    }
+  }, []);
+
+  const handleClearCache = async () => {
+    setClearingCache(true);
+    setCacheMsg(null);
+    try {
+      const res = await clearAllStudioCache();
+      await refreshCacheStats();
+      setCacheMsg(
+        res.deletedCount > 0
+          ? `Đã dọn ${res.deletedCount} tệp tạm (${formatBytes(res.freedBytes)}).`
+          : 'Bộ nhớ đệm đã sạch sẵn.'
+      );
+    } catch {
+      setCacheMsg('Không thể dọn bộ nhớ đệm lúc này.');
+    } finally {
+      setClearingCache(false);
+    }
+  };
 
   const handleTestServer = async () => {
     const clean = draftUrl.trim().replace(/\/+$/, '');
@@ -309,6 +347,49 @@ export function SettingsPanel({
           </Text>
         ) : null}
       </View>
+
+      {/* Cache Cleanup Section (Native) */}
+      {Platform.OS !== 'web' ? (
+        <>
+          <Text style={styles.sectionHeader}>BỘ NHỚ ĐỆM (CACHE)</Text>
+          <View style={styles.groupCard}>
+            <View style={styles.verRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.rowLabel}>Tệp tạm Vocal Studio</Text>
+                <Text style={styles.rowSub}>
+                  {`${cacheStats.fileCount} tệp · tự dọn tệp cũ hơn 24h`}
+                </Text>
+              </View>
+              <Text style={styles.verMono}>{formatBytes(cacheStats.totalBytes)}</Text>
+            </View>
+
+            <Pressable
+              onPress={handleClearCache}
+              disabled={clearingCache}
+              style={({ pressed }) => [
+                styles.secondaryBtn,
+                clearingCache && { opacity: 0.6 },
+                pressed && { opacity: 0.8 },
+              ]}
+            >
+              {clearingCache ? (
+                <ActivityIndicator size="small" color={COLORS.label} />
+              ) : (
+                <Ionicons name="trash-outline" size={18} color={COLORS.label} />
+              )}
+              <Text style={styles.secondaryBtnText}>
+                {clearingCache
+                  ? 'Đang dọn...'
+                  : `Dọn bộ nhớ đệm (${formatBytes(cacheStats.totalBytes)})`}
+              </Text>
+            </Pressable>
+
+            {cacheMsg ? (
+              <Text style={[styles.msgText, { color: COLORS.labelSecondary }]}>{cacheMsg}</Text>
+            ) : null}
+          </View>
+        </>
+      ) : null}
 
       <Text style={styles.hintFooter}>
         {engineMode === 'local'

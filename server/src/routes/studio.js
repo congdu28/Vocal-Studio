@@ -13,6 +13,7 @@ const {
   separateVocalAndBeat,
   renderPreview,
   renderFull,
+  renderVisualizer,
   getTempFilePath,
   safeUnlink,
 } = require('../services/processor');
@@ -191,6 +192,52 @@ router.post(
     } finally {
       safeUnlink(mediaFile?.path);
       safeUnlink(beatFile?.path);
+    }
+  }
+);
+
+router.post(
+  '/visualizer',
+  upload.fields([
+    { name: 'media', maxCount: 1 },
+    { name: 'beat', maxCount: 1 },
+    { name: 'bgImage', maxCount: 1 },
+  ]),
+  async (req, res) => {
+    const mediaFile = req.files?.media?.[0];
+    const beatFile = req.files?.beat?.[0];
+    const bgImageFile = req.files?.bgImage?.[0];
+
+    if (!mediaFile) {
+      return res.status(400).json({ error: 'Vui lòng chọn file âm thanh hoặc video.' });
+    }
+
+    try {
+      const style = req.body?.style === 'bars' ? 'bars' : 'wave';
+      const result = await renderVisualizer({
+        inputPath: mediaFile.path,
+        beatPath: beatFile?.path || null,
+        bgImagePath: bgImageFile?.path || null,
+        params: req.body?.params,
+        style,
+      });
+
+      res.json({
+        downloadUrl: `/api/files/${result.filename}`,
+        filename: result.filename,
+        mimeType: result.mimeType,
+        sizeBytes: result.sizeBytes,
+        duration: result.duration,
+        isVideo: true,
+        format: 'mp4',
+      });
+    } catch (err) {
+      console.error('[/api/visualizer error]', err);
+      res.status(500).json({ error: err.message || 'Lỗi tạo Video Sóng Âm.' });
+    } finally {
+      safeUnlink(mediaFile?.path);
+      safeUnlink(beatFile?.path);
+      safeUnlink(bgImageFile?.path);
     }
   }
 );

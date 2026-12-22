@@ -1,4 +1,4 @@
-import { StudioParams } from '../types/studio';
+import { StudioParams, VisualizerStyle } from '../types/studio';
 
 /**
  * Chuỗi lọc FFmpeg DSP chạy 100% cục bộ trên điện thoại (LGPLv3 built-in filters —
@@ -15,6 +15,7 @@ export const DEFAULT_LOCAL_PARAMS: StudioParams = {
   brightness: 15,
   deess: true,
   compression: 55,
+  doubler: 24,
   reverb: 48,
   echo: 18,
   loudnorm: true,
@@ -51,6 +52,7 @@ export function normalizeParams(raw: Partial<StudioParams> = {}): StudioParams {
     brightness: clamp(raw.brightness ?? DEFAULT_LOCAL_PARAMS.brightness, -100, 100, DEFAULT_LOCAL_PARAMS.brightness),
     deess: typeof raw.deess === 'boolean' ? raw.deess : DEFAULT_LOCAL_PARAMS.deess,
     compression: clamp(raw.compression ?? DEFAULT_LOCAL_PARAMS.compression, 0, 100, DEFAULT_LOCAL_PARAMS.compression),
+    doubler: clamp(raw.doubler ?? DEFAULT_LOCAL_PARAMS.doubler, 0, 100, DEFAULT_LOCAL_PARAMS.doubler),
     reverb: clamp(raw.reverb ?? DEFAULT_LOCAL_PARAMS.reverb, 0, 100, DEFAULT_LOCAL_PARAMS.reverb),
     echo: clamp(raw.echo ?? DEFAULT_LOCAL_PARAMS.echo, 0, 100, DEFAULT_LOCAL_PARAMS.echo),
     loudnorm: typeof raw.loudnorm === 'boolean' ? raw.loudnorm : DEFAULT_LOCAL_PARAMS.loudnorm,
@@ -208,6 +210,22 @@ export function buildVocalFilterGraph(
   let currentLabel = 'v_pre';
   filters.push(`[0:a]${preFilters.join(',')}[${currentLabel}]`);
 
+  // 8.5. Vocal Doubler / Stereo Widener (Haas micro-delay L 11ms / R 19ms, lọc dải 240Hz-6.5kHz)
+  if (params.doubler > 0) {
+    const dbl = params.doubler / 100;
+    const wetGain = dbl * 0.34;
+    const dryGain = 1 - wetGain * 0.2;
+    filters.push(`[${currentLabel}]asplit=2[dbl_dry][dbl_in]`);
+    filters.push(
+      `[dbl_in]highpass=f=240,lowpass=f=6500,adelay=11|19,volume=${fmt(wetGain)}[dbl_wet]`
+    );
+    filters.push(`[dbl_dry]volume=${fmt(dryGain)}[dbl_dry_g]`);
+    filters.push(
+      `[dbl_dry_g][dbl_wet]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[v_dbl]`
+    );
+    currentLabel = 'v_dbl';
+  }
+
   // 9. Studio Reverb (pre-delay 24ms chống méo pha)
   if (params.reverb > 0) {
     const wetMix = (params.reverb / 100) * 0.4;
@@ -303,5 +321,42 @@ export function buildVocalFilterGraph(
     filterComplex: filters.join(';'),
     outputLabel: 'outa',
     params,
+  };
+}
+
+/**
+ * Xây dựng filter_complex tạo Video Sóng Âm dọc 9:16 (720x1280, 25fps) bằng 100% filter LGPLv3 built-in.
+ */
+export function buildVisualizerFilterComplex(options: {
+  hasBgImage: boolean;
+  style?: VisualizerStyle;
+}) {
+  const { hasBgImage, style = 'wave' } = options;
+  const audioIdx = hasBgImage ? '1:a' : '0:a';
+  const waveFilter =
+    style === 'bars'
+      ? `[${audioIdx}]showfreqs=s=660x260:mode=bar:ascale=sqrt:fscale=log:colors=0x0A84FF|0x5AC8FA:win_size=2048[wave]`
+      : `[${audioIdx}]showwaves=s=660x280:mode=cline:rate=25:colors=0x0A84FF|0x5AC8FA:scale=sqrt[wave]`;
+
+  if (hasBgImage) {
+    return {
+      filterComplex: [
+        '[0:v]scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,setsar=1,colorchannelmixer=rr=0.55:gg=0.55:bb=0.58[bg]',
+        waveFilter,
+        '[bg][wave]overlay=(W-w)/2:(H-h)/2:shortest=1[vout]',
+      ].join(';'),
+      outputLabel: 'vout',
+      audioMap: '1:a:0',
+    };
+  }
+
+  return {
+    filterComplex: [
+      'color=c=0x0B0E18:s=720x1280:r=25[bg]',
+      waveFilter,
+      '[bg][wave]overlay=(W-w)/2:(H-h)/2:shortest=1[vout]',
+    ].join(';'),
+    outputLabel: 'vout',
+    audioMap: '0:a:0',
   };
 }

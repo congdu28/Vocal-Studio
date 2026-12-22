@@ -7,6 +7,7 @@ const ffprobeStatic = require('ffprobe-static');
 const {
   buildVocalFilterGraph,
   buildDspSeparationFilters,
+  buildVisualizerFilterComplex,
   normalizeParams,
 } = require('../dsp/filterChain');
 const {
@@ -546,6 +547,99 @@ async function renderFull({
   };
 }
 
+async function renderVisualizer({
+  inputPath,
+  beatPath = null,
+  bgImagePath = null,
+  params: rawParams = {},
+  style = 'wave',
+}) {
+  ensureTmpDir();
+  const probe = await probeMedia(inputPath);
+  if (!probe.hasAudio) {
+    throw new Error('File không có kênh âm thanh để tạo Video Sóng Âm.');
+  }
+
+  const params = normalizeParams(rawParams);
+  const hasTrim = params.trimStart > 0 || (params.trimEnd > 0 && params.trimEnd < (probe.duration || Infinity));
+  const trimStart = params.trimStart;
+  const trimDuration = params.trimEnd > params.trimStart ? params.trimEnd - params.trimStart : 0;
+
+  const id = uuidv4().slice(0, 12);
+  const tempWav = path.join(TMP_DIR, `viz_audio_${id}.wav`);
+  const filename = `vocal_studio_viz_${params.presetId}_${id}.mp4`;
+  const outPath = path.join(TMP_DIR, filename);
+
+  const prepared = await maybePrepareIsolatedTracks({ inputPath, beatPath, params });
+  prepared.cleanupPaths.push(tempWav);
+
+  try {
+    const audioFilter = buildVocalFilterGraph(params, {
+      hasBeat: Boolean(prepared.effectiveBeatPath),
+      forPreview: false,
+      trimStart: hasTrim ? trimStart : 0,
+      trimDuration: hasTrim && trimDuration > 0 ? trimDuration : 0,
+    });
+    const audioArgs = ['-y', '-i', prepared.effectiveVocalAudioPath];
+    if (prepared.effectiveBeatPath) {
+      audioArgs.push('-i', prepared.effectiveBeatPath);
+    }
+    audioArgs.push(
+      '-filter_complex', audioFilter.filterComplex,
+      '-map', `[${audioFilter.outputLabel}]`,
+      '-vn',
+      '-c:a', 'pcm_s16le',
+      '-ar', '44100',
+      '-ac', '2',
+      tempWav
+    );
+    await runCommand(ffmpegPath, audioArgs, 'ffmpeg-viz-audio');
+
+    const hasBgImage = Boolean(bgImagePath && fs.existsSync(bgImagePath));
+    const viz = buildVisualizerFilterComplex({
+      hasBgImage,
+      style: style === 'bars' ? 'bars' : 'wave',
+    });
+
+    const vizArgs = ['-y'];
+    if (hasBgImage) {
+      vizArgs.push('-loop', '1', '-framerate', '25', '-i', bgImagePath);
+    }
+    vizArgs.push(
+      '-i', tempWav,
+      '-filter_complex', viz.filterComplex,
+      '-map', `[${viz.outputLabel}]`,
+      '-map', viz.audioMap,
+      '-c:v', 'libx264',
+      '-preset', 'veryfast',
+      '-crf', '21',
+      '-pix_fmt', 'yuv420p',
+      '-c:a', 'aac',
+      '-b:a', '256k',
+      '-ar', '44100',
+      '-movflags', '+faststart',
+      '-shortest',
+      outPath
+    );
+    await runCommand(ffmpegPath, vizArgs, 'ffmpeg-viz-render');
+  } finally {
+    cleanupPathsList(prepared.cleanupPaths);
+  }
+
+  const stat = fs.statSync(outPath);
+  const outProbe = await probeMedia(outPath);
+
+  return {
+    filename,
+    mimeType: 'video/mp4',
+    sizeBytes: stat.size,
+    duration: outProbe.duration,
+    isVideo: true,
+    format: 'mp4',
+    probe: outProbe,
+  };
+}
+
 function getTempFilePath(filename) {
   const safeName = path.basename(filename);
   return path.join(TMP_DIR, safeName);
@@ -560,6 +654,7 @@ module.exports = {
   separateVocalAndBeat,
   renderPreview,
   renderFull,
+  renderVisualizer,
   getTempFilePath,
   safeUnlink,
   ffmpegPath,

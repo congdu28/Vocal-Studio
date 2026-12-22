@@ -15,6 +15,7 @@ const PRESETS = [
       brightness: 15,
       deess: true,
       compression: 55,
+      doubler: 24,
       reverb: 48,
       echo: 18,
       loudnorm: true,
@@ -39,6 +40,7 @@ const PRESETS = [
       brightness: 25,
       deess: true,
       compression: 50,
+      doubler: 16,
       reverb: 42,
       echo: 45,
       loudnorm: true,
@@ -63,6 +65,7 @@ const PRESETS = [
       brightness: 22,
       deess: true,
       compression: 38,
+      doubler: 10,
       reverb: 28,
       echo: 8,
       loudnorm: true,
@@ -87,6 +90,7 @@ const PRESETS = [
       brightness: 45,
       deess: true,
       compression: 72,
+      doubler: 36,
       reverb: 34,
       echo: 22,
       loudnorm: true,
@@ -111,6 +115,7 @@ const PRESETS = [
       brightness: 20,
       deess: true,
       compression: 60,
+      doubler: 30,
       reverb: 68,
       echo: 32,
       loudnorm: true,
@@ -132,6 +137,7 @@ const DEFAULT_PARAMS = {
   brightness: 15,
   deess: true,
   compression: 55,
+  doubler: 24,
   reverb: 48,
   echo: 18,
   loudnorm: true,
@@ -182,6 +188,7 @@ function normalizeParams(raw = {}) {
     brightness: clamp(input.brightness, -100, 100, base.brightness),
     deess: normalizeBool(input.deess, base.deess),
     compression: clamp(input.compression, 0, 100, base.compression),
+    doubler: clamp(input.doubler, 0, 100, base.doubler),
     reverb: clamp(input.reverb, 0, 100, base.reverb),
     echo: clamp(input.echo, 0, 100, base.echo),
     loudnorm: normalizeBool(input.loudnorm, base.loudnorm),
@@ -340,6 +347,22 @@ function buildVocalFilterGraph(rawParams, options = {}) {
   let currentLabel = 'v_pre';
   filters.push(`[0:a]${preFilters.join(',')}[${currentLabel}]`);
 
+  // 8.5. Vocal Doubler / Stereo Widener (Haas micro-delay L 11ms / R 19ms, lọc dải 240Hz-6.5kHz)
+  if (params.doubler > 0) {
+    const dbl = params.doubler / 100;
+    const wetGain = dbl * 0.34;
+    const dryGain = 1 - wetGain * 0.2;
+    filters.push(`[${currentLabel}]asplit=2[dbl_dry][dbl_in]`);
+    filters.push(
+      `[dbl_in]highpass=f=240,lowpass=f=6500,adelay=11|19,volume=${fmt(wetGain)}[dbl_wet]`
+    );
+    filters.push(`[dbl_dry]volume=${fmt(dryGain)}[dbl_dry_g]`);
+    filters.push(
+      `[dbl_dry_g][dbl_wet]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[v_dbl]`
+    );
+    currentLabel = 'v_dbl';
+  }
+
   // 9. Studio Reverb (thêm pre-delay 24ms trên nhánh wet để tránh comb-filtering/méo pha)
   if (params.reverb > 0) {
     const wetMix = (params.reverb / 100) * 0.40;
@@ -439,10 +462,44 @@ function buildVocalFilterGraph(rawParams, options = {}) {
   };
 }
 
+/**
+ * Xây dựng filter_complex tạo Video Sóng Âm dọc 9:16 (720x1280, 25fps) bằng filter built-in LGPLv3.
+ */
+function buildVisualizerFilterComplex({ hasBgImage = false, style = 'wave' } = {}) {
+  const audioIdx = hasBgImage ? '1:a' : '0:a';
+  const waveFilter =
+    style === 'bars'
+      ? `[${audioIdx}]showfreqs=s=660x260:mode=bar:ascale=sqrt:fscale=log:colors=0x0A84FF|0x5AC8FA:win_size=2048[wave]`
+      : `[${audioIdx}]showwaves=s=660x280:mode=cline:rate=25:colors=0x0A84FF|0x5AC8FA:scale=sqrt[wave]`;
+
+  if (hasBgImage) {
+    return {
+      filterComplex: [
+        '[0:v]scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,setsar=1,colorchannelmixer=rr=0.55:gg=0.55:bb=0.58[bg]',
+        waveFilter,
+        '[bg][wave]overlay=(W-w)/2:(H-h)/2:shortest=1[vout]',
+      ].join(';'),
+      outputLabel: 'vout',
+      audioMap: '1:a:0',
+    };
+  }
+
+  return {
+    filterComplex: [
+      'color=c=0x0B0E18:s=720x1280:r=25[bg]',
+      waveFilter,
+      '[bg][wave]overlay=(W-w)/2:(H-h)/2:shortest=1[vout]',
+    ].join(';'),
+    outputLabel: 'vout',
+    audioMap: '0:a:0',
+  };
+}
+
 module.exports = {
   PRESETS,
   DEFAULT_PARAMS,
   normalizeParams,
   buildVocalFilterGraph,
   buildDspSeparationFilters,
+  buildVisualizerFilterComplex,
 };

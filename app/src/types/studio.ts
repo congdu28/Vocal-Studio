@@ -1,7 +1,15 @@
 export type StudioTab = 'studio' | 'record' | 'separate' | 'settings';
 export type StudioMode = 'single' | 'mix';
 export type EngineMode = 'local' | 'server';
-export type OutputFormat = 'mp4' | 'mp3' | 'wav';
+export type OutputFormat = 'mp4' | 'mp3' | 'wav' | 'visualizer';
+export type VisualizerStyle = 'wave' | 'bars';
+
+export interface ProcessingProgress {
+  fraction: number; // 0 .. 1
+  percent: number;  // 0 .. 100
+  speed: number;    // e.g. 2.4x
+  stage?: string;
+}
 
 export interface StudioParams {
   presetId: string;
@@ -9,11 +17,12 @@ export interface StudioParams {
   dereverb: number;       // 0 .. 100
   declip: boolean;
   isolateVocal: boolean;
-  pitchSemitones: number; // -6 .. +6 semitones (rubberband formant-preserved)
+  pitchSemitones: number; // -6 .. +6 semitones
   warmth: number;         // -100 .. 100
   brightness: number;     // -100 .. 100
   deess: boolean;
   compression: number;    // 0 .. 100
+  doubler: number;        // 0 .. 100 (Stereo Vocal Doubler)
   reverb: number;         // 0 .. 100
   echo: number;           // 0 .. 100
   loudnorm: boolean;
@@ -28,7 +37,14 @@ export interface StudioPreset {
   id: string;
   name: string;
   description: string;
-  icon: 'heart-outline' | 'musical-notes-outline' | 'cafe-outline' | 'flash-outline' | 'mic-outline';
+  icon:
+    | 'heart-outline'
+    | 'musical-notes-outline'
+    | 'cafe-outline'
+    | 'flash-outline'
+    | 'mic-outline'
+    | 'star-outline';
+  isCustom?: boolean;
   params: Omit<StudioParams, 'presetId' | 'trimStart' | 'trimEnd'>;
 }
 

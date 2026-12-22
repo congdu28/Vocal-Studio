@@ -49,9 +49,14 @@ export async function checkLatestRelease(): Promise<ReleaseInfo> {
   const data = await res.json();
   const latestVersion: string = data?.tag_name || APP_VERSION;
   const assets: any[] = Array.isArray(data?.assets) ? data.assets : [];
-  const apkAsset = assets.find((a) =>
-    typeof a?.name === 'string' && a.name.toLowerCase().endsWith('.apk')
-  );
+  const apkAsset =
+    assets.find(
+      (a) =>
+        typeof a?.name === 'string' &&
+        a.name.toLowerCase().endsWith('.apk') &&
+        a.name.toLowerCase().includes('arm64')
+    ) ||
+    assets.find((a) => typeof a?.name === 'string' && a.name.toLowerCase().endsWith('.apk'));
 
   return {
     currentVersion: APP_VERSION,

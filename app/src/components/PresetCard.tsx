@@ -8,6 +8,7 @@ interface PresetCardProps {
   preset: StudioPreset;
   active: boolean;
   onPress: () => void;
+  onLongPress?: () => void;
 }
 
 /**
@@ -15,10 +16,11 @@ interface PresetCardProps {
  * - Bo góc mượt continuous 8px, cao tối thiểu 44pt
  * - Chỉ dùng 1 màu nhấn duy nhất (Accent Blue) cho trạng thái active
  */
-export function PresetCard({ preset, active, onPress }: PresetCardProps) {
+export function PresetCard({ preset, active, onPress, onLongPress }: PresetCardProps) {
   return (
     <Pressable
       onPress={onPress}
+      onLongPress={onLongPress}
       style={({ pressed }) => [
         styles.chip,
         active && styles.chipActive,

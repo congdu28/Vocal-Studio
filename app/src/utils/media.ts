@@ -119,3 +119,28 @@ export async function pickVideoFromGallery(): Promise<SelectedMedia | null> {
     webFile: asset.file,
   };
 }
+
+/**
+ * Mở Thư viện ảnh để chọn ảnh nền cho Video Sóng Âm 9:16.
+ */
+export async function pickImageFromGallery(): Promise<SelectedMedia | null> {
+  if (Platform.OS !== 'web') {
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) return null;
+  }
+  const res = await ImagePicker.launchImageLibraryAsync({
+    mediaTypes: ['images'],
+    quality: 0.9,
+  });
+  if (res.canceled || !res.assets?.length) return null;
+  const asset = res.assets[0];
+  const name = asset.fileName || `bg_${Date.now()}.jpg`;
+  return {
+    uri: asset.uri,
+    name,
+    mimeType: guessMimeType(name, asset.mimeType, false),
+    size: asset.fileSize,
+    isVideo: false,
+    webFile: asset.file,
+  };
+}

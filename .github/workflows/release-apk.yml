@@ -78,7 +78,6 @@ jobs:
             npx munim-ffmpeg-fetch-binaries
           fi
           ls -lh node_modules/munim-ffmpeg/android/src/main/jniLibs/arm64-v8a/
-          ls -lh node_modules/munim-ffmpeg/android/src/main/jniLibs/armeabi-v7a/
 
       - name: Run Expo Android prebuild
         working-directory: app
@@ -86,12 +85,12 @@ jobs:
           CI: '1'
         run: npx expo prebuild --platform android --clean --no-install
 
-      - name: Build release APK (ARM64 + ARMv7)
+      - name: Build release APK (ARM64)
         working-directory: app/android
         run: |
           chmod +x gradlew
           ./gradlew assembleRelease \
-            -PreactNativeArchitectures=armeabi-v7a,arm64-v8a \
+            -PreactNativeArchitectures=arm64-v8a \
             --no-daemon
 
       - name: Verify APK & signature
@@ -108,7 +107,7 @@ jobs:
           else
             echo "Warning: apksigner not found, skipping signature check"
           fi
-          APK_NAME="Vocal-Studio-${{ steps.version.outputs.version }}.apk"
+          APK_NAME="Vocal-Studio-${{ steps.version.outputs.version }}-arm64.apk"
           cp "$APK_SRC" "$APK_NAME"
           ls -lh "$APK_NAME"
           echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
@@ -128,18 +127,23 @@ jobs:
           body: |
             ## 🎤 Vocal Studio ${{ steps.version.outputs.version }}
 
-            Bản cài đặt Android APK chính thức cho **Vocal Studio** — tối ưu giọng hát karaoke chuẩn phòng thu cho cả **video quay hát** và **file ghi âm**.
+            Bản cài đặt Android APK **ARM64 siêu gọn (~55 MB)** cho **Vocal Studio** — tối ưu giọng hát karaoke chuẩn phòng thu **100% OFFLINE ngay trên điện thoại** (không cần máy tính!).
 
             ### Cách cài đặt
-            1. Tải file **`${{ steps.apk.outputs.apk_name }}`** ở mục **Assets** bên dưới.
-            2. Mở file APK trên điện thoại Android để cài đặt (cho phép cài từ trình duyệt/trình quản lý file nếu được hỏi).
-            3. Chạy `npm start` trên máy tính (cùng Wi-Fi), nhập địa chỉ IP hiển thị trên terminal vào app để bắt đầu xử lý âm thanh/video bằng FFmpeg.
+            1. Tải file **`${{ steps.apk.outputs.apk_name }}`** ở mục **Assets** bên dưới (hoặc cập nhật 1 chạm ngay trong ứng dụng).
+            2. Mở file APK trên điện thoại Android để cài đặt (cho phép cài từ nguồn này nếu được hỏi).
+            3. Chọn video quay hát hoặc file ghi âm bất kỳ — mọi thao tác xử lý âm thanh/video chạy trực tiếp trên máy bằng FFmpeg 9.0.2!
 
-            ### Tính năng nổi bật
-            - **100% xử lý OFFLINE ngay trên điện thoại Android (KHÔNG CẦN MÁY TÍNH!)**: tích hợp sẵn **FFmpeg 9.0.2** native (`munim-ffmpeg` + Nitro Modules) — khử ồn, khử vang sâu, đổi tone, tách giọng DSP, trích xuất sóng âm thật và xuất video MP4 trực tiếp trên máy!
-            - **Tự động tăng tốc phần cứng (`h264_mediacodec`)** kèm dự phòng phần mềm (`libopenh264`) cho mọi định dạng video
-            - **Chế độ Máy chủ PC tùy chọn** trong *Cài đặt* nếu muốn dùng bản Web hoặc tách giọng AI Python (`demucs`)
-            - **Giao diện chuẩn Apple HIG** (Dark Mode kính mờ, Hero Waveform, Bottom Sheet 2 tab gọn gàng, Undo/Redo, Thu âm trực tiếp, Cập nhật APK trong app)
+            ### Điểm mới nổi bật ở bản v2.1
+            - **Thanh tiến trình FFmpeg thật (`0% → 100%`) + tốc độ (`2.4x`) + nút Hủy** khi nghe thử, xuất file, tách giọng và tạo video sóng âm
+            - **Lưu 1 chạm thẳng vào Thư viện ảnh** (album **`Vocal Studio`**) bên cạnh nút Chia sẻ
+            - **Tự động dọn tệp tạm cũ hơn 24h** + nút **Dọn bộ nhớ đệm** ngay trong *Cài đặt*
+            - **Bỏ trích xuất sóng âm trùng lặp** khi nghe thử giúp phản hồi nhanh hơn rõ rệt
+            - **Kéo cắt đoạn trực quan (Visual Trim Handles)** ngay trên vùng sóng âm lớn
+            - **Hiệu ứng Vocal Doubler (Dày giọng Stereo)** giúp giọng hát điện thoại dày và rộng chuẩn phòng thu
+            - **Lưu & quản lý Preset cá nhân ("Preset của tôi")** 1 chạm
+            - **Tạo Video Sóng Âm 9:16 (720×1280 MP4)** từ file ghi âm — chọn kiểu *Sóng đối xứng* hoặc *Cột tần số* kèm ảnh nền tùy chọn, sẵn sàng đăng TikTok / Reels / Shorts!
+            - **APK ARM64 nhẹ gần một nửa** (~55 MB thay vì ~102 MB), tải và cập nhật nhanh hơn gấp đôi!
           files: ${{ steps.apk.outputs.apk_name }}
           draft: false
           prerelease: false

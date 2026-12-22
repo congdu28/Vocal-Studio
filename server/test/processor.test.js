@@ -99,7 +99,16 @@ function ensureTestFixtures() {
   );
   if (r4.status !== 0) throw new Error(`Create vocalVideo failed: ${r4.stderr}`);
 
-  return { vocalWav, vocalFlac, vocalOgg, videoMkv, beatWav, stereoSong, vocalVideo };
+  // Synthetic PNG background image for visualizer
+  const bgPng = path.join(TMP_TEST_DIR, 'bg.png');
+  const r5 = spawnSync(
+    ffmpegPath,
+    ['-y', '-f', 'lavfi', '-i', 'color=c=#1E3A8A:s=640x480:d=1', '-frames:v', '1', bgPng],
+    { encoding: 'utf8' }
+  );
+  if (r5.status !== 0) throw new Error(`Create bgPng failed: ${r5.stderr}`);
+
+  return { vocalWav, vocalFlac, vocalOgg, videoMkv, beatWav, stereoSong, vocalVideo, bgPng };
 }
 
 function measureMeanVolumeDb(filePath) {
@@ -115,7 +124,7 @@ function measureMeanVolumeDb(filePath) {
 
 async function runTests() {
   console.log('1. Creating synthetic test fixtures...');
-  const { vocalWav, vocalFlac, vocalOgg, videoMkv, beatWav, stereoSong, vocalVideo } = ensureTestFixtures();
+  const { vocalWav, vocalFlac, vocalOgg, videoMkv, beatWav, stereoSong, vocalVideo, bgPng } = ensureTestFixtures();
 
   const app = createApp();
   const server = http.createServer(app);
@@ -163,6 +172,7 @@ async function runTests() {
         brightness: 15,
         deess: true,
         compression: 55,
+        doubler: 65,
         reverb: 48,
         echo: 18,
         loudnorm: true,
@@ -282,8 +292,43 @@ async function runTests() {
     assert(vols[1] > vols[0] + 4, `Expected 160% (${vols[1]}dB) to be >4dB louder than 50% (${vols[0]}dB)`);
     console.log(`   OK: vocalGain 50%=${vols[0]}dB vs 160%=${vols[1]}dB`);
 
+    // Test 8: /api/visualizer (wave default backdrop & bars with PNG background)
+    console.log('9. Testing POST /api/visualizer (9:16 720x1280 wave + bars with bgImage)...');
+    const vizWaveForm = new FormData();
+    vizWaveForm.append('media', new Blob([fs.readFileSync(vocalWav)], { type: 'audio/wav' }), 'vocal.wav');
+    vizWaveForm.append('params', JSON.stringify({ presetId: 'ballad', doubler: 50 }));
+    vizWaveForm.append('style', 'wave');
+    const vizWaveRes = await fetch(`${baseUrl}/api/visualizer`, { method: 'POST', body: vizWaveForm });
+    const vizWaveJson = await vizWaveRes.json();
+    assert.strictEqual(vizWaveRes.status, 200, `viz wave failed: ${JSON.stringify(vizWaveJson)}`);
+    const vizWaveProbe = await probeMedia(path.resolve(__dirname, '../tmp', vizWaveJson.filename));
+    assert.strictEqual(vizWaveProbe.hasVideo, true);
+    assert.strictEqual(vizWaveProbe.hasAudio, true);
+    assert.strictEqual(vizWaveProbe.width, 720);
+    assert.strictEqual(vizWaveProbe.height, 1280);
+    assert(vizWaveProbe.duration >= 3.2 && vizWaveProbe.duration <= 4.8, `Expected ~4s viz wave, got ${vizWaveProbe.duration}s`);
+    createdFiles.push(vizWaveJson.filename);
+    console.log(`   OK: viz wave ${vizWaveProbe.width}x${vizWaveProbe.height}, ${vizWaveProbe.duration}s, ${vizWaveJson.sizeBytes}B`);
+
+    const vizBarsForm = new FormData();
+    vizBarsForm.append('media', new Blob([fs.readFileSync(vocalWav)], { type: 'audio/wav' }), 'vocal.wav');
+    vizBarsForm.append('bgImage', new Blob([fs.readFileSync(bgPng)], { type: 'image/png' }), 'bg.png');
+    vizBarsForm.append('params', JSON.stringify({ presetId: 'pop', doubler: 40 }));
+    vizBarsForm.append('style', 'bars');
+    const vizBarsRes = await fetch(`${baseUrl}/api/visualizer`, { method: 'POST', body: vizBarsForm });
+    const vizBarsJson = await vizBarsRes.json();
+    assert.strictEqual(vizBarsRes.status, 200, `viz bars failed: ${JSON.stringify(vizBarsJson)}`);
+    const vizBarsProbe = await probeMedia(path.resolve(__dirname, '../tmp', vizBarsJson.filename));
+    assert.strictEqual(vizBarsProbe.hasVideo, true);
+    assert.strictEqual(vizBarsProbe.hasAudio, true);
+    assert.strictEqual(vizBarsProbe.width, 720);
+    assert.strictEqual(vizBarsProbe.height, 1280);
+    assert(vizBarsProbe.duration >= 3.2 && vizBarsProbe.duration <= 4.8, `Expected ~4s viz bars, got ${vizBarsProbe.duration}s`);
+    createdFiles.push(vizBarsJson.filename);
+    console.log(`   OK: viz bars+bg ${vizBarsProbe.width}x${vizBarsProbe.height}, ${vizBarsProbe.duration}s, ${vizBarsJson.sizeBytes}B`);
+
     console.log('');
-    console.log('✅ ALL V1.3 SERVER TESTS PASSED!');
+    console.log('✅ ALL V2.1 SERVER TESTS PASSED!');
   } finally {
     server.close();
     for (const f of createdFiles) {

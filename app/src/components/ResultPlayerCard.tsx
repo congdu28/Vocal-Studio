@@ -1,12 +1,12 @@
 import React, { useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { RenderResponse } from '../types/studio';
 import { COLORS, RADIUS, SQUIRCLE, TOUCH, TYPE } from '../constants/theme';
 import { formatBytes, formatSeconds } from '../utils/format';
-import { saveOrShareFile } from '../services/api';
+import { saveOrShareFile, saveToGallery } from '../services/api';
 
 interface ResultPlayerCardProps {
   result: RenderResponse;
@@ -71,11 +71,25 @@ function FinalVideoPreview({ url }: { url: string }) {
 }
 
 export function ResultPlayerCard({ result }: ResultPlayerCardProps) {
-  const [saving, setSaving] = useState(false);
+  const [savingGallery, setSavingGallery] = useState(false);
+  const [sharing, setSharing] = useState(false);
   const [saveMsg, setSaveMsg] = useState<string | null>(null);
 
-  const handleSave = async () => {
-    setSaving(true);
+  const handleSaveGallery = async () => {
+    setSavingGallery(true);
+    setSaveMsg(null);
+    try {
+      const msg = await saveToGallery(result.downloadUrl, result.filename);
+      setSaveMsg(msg);
+    } catch (err: any) {
+      setSaveMsg(`Lỗi lưu Thư viện: ${err?.message || 'Thử lại sau.'}`);
+    } finally {
+      setSavingGallery(false);
+    }
+  };
+
+  const handleShare = async () => {
+    setSharing(true);
     setSaveMsg(null);
     try {
       const action = await saveOrShareFile(
@@ -85,13 +99,13 @@ export function ResultPlayerCard({ result }: ResultPlayerCardProps) {
       );
       setSaveMsg(
         action === 'shared'
-          ? 'Đã mở bảng chia sẻ / lưu về thiết bị.'
+          ? 'Đã mở bảng chia sẻ.'
           : 'Đã bắt đầu tải file về thiết bị.'
       );
     } catch (err: any) {
-      setSaveMsg(`Lỗi lưu file: ${err?.message || 'Thử lại sau.'}`);
+      setSaveMsg(`Lỗi chia sẻ: ${err?.message || 'Thử lại sau.'}`);
     } finally {
-      setSaving(false);
+      setSharing(false);
     }
   };
 
@@ -118,24 +132,64 @@ export function ResultPlayerCard({ result }: ResultPlayerCardProps) {
         {result.filename}
       </Text>
 
-      <Pressable
-        onPress={handleSave}
-        disabled={saving}
-        style={({ pressed }) => [
-          styles.downloadBtn,
-          saving && { opacity: 0.7 },
-          pressed && { opacity: 0.85 },
-        ]}
-      >
-        {saving ? (
-          <ActivityIndicator size="small" color="#FFFFFF" />
-        ) : (
-          <Ionicons name="download-outline" size={20} color="#FFFFFF" />
-        )}
-        <Text style={styles.downloadBtnText}>
-          {saving ? 'Đang chuẩn bị...' : 'Tải về / Chia sẻ'}
-        </Text>
-      </Pressable>
+      {Platform.OS === 'web' ? (
+        <Pressable
+          onPress={handleShare}
+          disabled={sharing}
+          style={({ pressed }) => [
+            styles.downloadBtn,
+            sharing && { opacity: 0.7 },
+            pressed && { opacity: 0.85 },
+          ]}
+        >
+          {sharing ? (
+            <ActivityIndicator size="small" color="#FFFFFF" />
+          ) : (
+            <Ionicons name="download-outline" size={20} color="#FFFFFF" />
+          )}
+          <Text style={styles.downloadBtnText}>
+            {sharing ? 'Đang chuẩn bị...' : 'Tải về máy'}
+          </Text>
+        </Pressable>
+      ) : (
+        <View style={styles.actionRow}>
+          <Pressable
+            onPress={handleSaveGallery}
+            disabled={savingGallery || sharing}
+            style={({ pressed }) => [
+              styles.galleryBtn,
+              (savingGallery || sharing) && { opacity: 0.7 },
+              pressed && { opacity: 0.85 },
+            ]}
+          >
+            {savingGallery ? (
+              <ActivityIndicator size="small" color="#FFFFFF" />
+            ) : (
+              <Ionicons name="albums-outline" size={19} color="#FFFFFF" />
+            )}
+            <Text style={styles.downloadBtnText}>
+              {savingGallery ? 'Đang lưu...' : 'Lưu Thư viện'}
+            </Text>
+          </Pressable>
+
+          <Pressable
+            onPress={handleShare}
+            disabled={savingGallery || sharing}
+            style={({ pressed }) => [
+              styles.shareBtn,
+              (savingGallery || sharing) && { opacity: 0.7 },
+              pressed && { opacity: 0.8 },
+            ]}
+          >
+            {sharing ? (
+              <ActivityIndicator size="small" color={COLORS.label} />
+            ) : (
+              <Ionicons name="share-outline" size={19} color={COLORS.label} />
+            )}
+            <Text style={styles.shareBtnText}>Chia sẻ</Text>
+          </Pressable>
+        </View>
+      )}
 
       {saveMsg ? <Text style={styles.saveMsg}>{saveMsg}</Text> : null}
     </View>
@@ -241,8 +295,43 @@ const styles = StyleSheet.create({
     borderRadius: RADIUS.control,
     ...SQUIRCLE,
   },
+  actionRow: {
+    flexDirection: 'row',
+    gap: TOUCH.gap,
+  },
+  galleryBtn: {
+    flex: 1,
+    minHeight: TOUCH.minSize,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: COLORS.accentFill,
+    paddingHorizontal: 14,
+    borderRadius: RADIUS.control,
+    ...SQUIRCLE,
+  },
+  shareBtn: {
+    minHeight: TOUCH.minSize,
+    minWidth: 108,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: COLORS.surfaceElevated,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.hairlineStrong,
+    paddingHorizontal: 14,
+    borderRadius: RADIUS.control,
+    ...SQUIRCLE,
+  },
+  shareBtnText: {
+    ...TYPE.subheadline,
+    color: COLORS.label,
+    fontWeight: '600',
+  },
   downloadBtnText: {
-    ...TYPE.callout,
+    ...TYPE.subheadline,
     color: '#FFFFFF',
     fontWeight: '600',
   },

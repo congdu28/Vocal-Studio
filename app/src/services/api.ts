@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 import { File as ExpoFile, Paths } from 'expo-file-system';
+import * as MediaLibrary from 'expo-media-library';
 import * as Sharing from 'expo-sharing';
 import {
   EngineMode,
@@ -8,23 +9,28 @@ import {
   OutputFormat,
   PreviewResponse,
   ProbeResponse,
+  ProcessingProgress,
   RenderResponse,
   SelectedMedia,
   SeparateResponse,
   StudioParams,
+  VisualizerStyle,
 } from '../types/studio';
 import {
+  isCancelledError,
   isLocalEngineSupported,
   localPreview,
   localProbe,
   localRender,
+  localRenderVisualizer,
   localSeparate,
+  ProcessingCancelledError,
 } from './localEngine';
+
+export { isLocalEngineSupported, getLocalEngineVersion, isCancelledError } from './localEngine';
 
 const STORAGE_KEY_SERVER_URL = '@vocal_studio_server_url';
 const STORAGE_KEY_ENGINE_MODE = '@vocal_studio_engine_mode';
-
-export { isLocalEngineSupported, getLocalEngineVersion } from './localEngine';
 
 export function getDefaultEngineMode(): EngineMode {
   return isLocalEngineSupported ? 'local' : 'server';
@@ -135,10 +141,26 @@ async function parseJsonOrThrow(res: Response) {
   return parseJsonResponseText(text, res.status);
 }
 
-async function postMultipartJson<T = any>(url: string, formData: FormData): Promise<T> {
+async function postMultipartJson<T = any>(
+  url: string,
+  formData: FormData,
+  opts?: {
+    onProgress?: (p: ProcessingProgress) => void;
+    onCancelReady?: (cancelFn: () => void) => void;
+  }
+): Promise<T> {
   if (Platform.OS === 'web') {
-    const res = await fetch(url, { method: 'POST', body: formData });
-    return await parseJsonOrThrow(res);
+    const controller = new AbortController();
+    opts?.onCancelReady?.(() => controller.abort());
+    opts?.onProgress?.({ fraction: 0.25, percent: 25, speed: 0, stage: 'Đang gửi tới máy chủ PC...' });
+    try {
+      const res = await fetch(url, { method: 'POST', body: formData, signal: controller.signal });
+      opts?.onProgress?.({ fraction: 0.85, percent: 85, speed: 0, stage: 'Đang hoàn tất...' });
+      return await parseJsonOrThrow(res);
+    } catch (err: any) {
+      if (err?.name === 'AbortError') throw new ProcessingCancelledError();
+      throw err;
+    }
   }
 
   return await new Promise<T>((resolve, reject) => {
@@ -146,12 +168,38 @@ async function postMultipartJson<T = any>(url: string, formData: FormData): Prom
     xhr.open('POST', url);
     xhr.timeout = 10 * 60 * 1000;
 
+    opts?.onCancelReady?.(() => {
+      try {
+        xhr.abort();
+      } catch {
+        // ignore
+      }
+    });
+
+    if (opts?.onProgress) {
+      xhr.upload.onprogress = (ev) => {
+        if (ev.lengthComputable && ev.total > 0) {
+          const frac = Math.min(0.45, (ev.loaded / ev.total) * 0.45);
+          opts.onProgress?.({
+            fraction: frac,
+            percent: Math.round(frac * 100),
+            speed: 0,
+            stage: 'Đang tải lên máy chủ PC...',
+          });
+        }
+      };
+    }
+
     xhr.onload = () => {
       try {
+        opts?.onProgress?.({ fraction: 1, percent: 100, speed: 0 });
         resolve(parseJsonResponseText(xhr.responseText || '', xhr.status) as T);
       } catch (err) {
         reject(err);
       }
+    };
+    xhr.onabort = () => {
+      reject(new ProcessingCancelledError());
     };
     xhr.onerror = () => {
       reject(
@@ -199,12 +247,16 @@ export async function requestSeparate(options: {
   serverUrl: string;
   media: SelectedMedia;
   outputFormat?: 'mp3' | 'wav';
+  onProgress?: (p: ProcessingProgress) => void;
+  onCancelReady?: (cancelFn: () => void) => void;
 }): Promise<SeparateResponse> {
   const mode = options.engineMode ?? getDefaultEngineMode();
   if (mode === 'local' && isLocalEngineSupported) {
     return await localSeparate({
       media: options.media,
       outputFormat: options.outputFormat,
+      onProgress: options.onProgress,
+      onCancelReady: options.onCancelReady,
     });
   }
   const clean = options.serverUrl.trim().replace(/\/+$/, '');
@@ -212,7 +264,10 @@ export async function requestSeparate(options: {
   await appendMediaToFormData(formData, 'media', options.media);
   formData.append('outputFormat', options.outputFormat || 'mp3');
 
-  const data = await postMultipartJson<SeparateResponse>(`${clean}/api/separate`, formData);
+  const data = await postMultipartJson<SeparateResponse>(`${clean}/api/separate`, formData, {
+    onProgress: options.onProgress,
+    onCancelReady: options.onCancelReady,
+  });
   return {
     ...data,
     vocalUrl: `${clean}${data.vocalUrl}`,
@@ -228,6 +283,9 @@ export async function requestPreview(options: {
   params: StudioParams;
   previewStart: number;
   previewDuration?: number;
+  skipWaveform?: boolean;
+  onProgress?: (p: ProcessingProgress) => void;
+  onCancelReady?: (cancelFn: () => void) => void;
 }): Promise<PreviewResponse> {
   const mode = options.engineMode ?? getDefaultEngineMode();
   if (mode === 'local' && isLocalEngineSupported) {
@@ -237,6 +295,9 @@ export async function requestPreview(options: {
       params: options.params,
       previewStart: options.previewStart,
       previewDuration: options.previewDuration,
+      skipWaveform: options.skipWaveform,
+      onProgress: options.onProgress,
+      onCancelReady: options.onCancelReady,
     });
   }
   const clean = options.serverUrl.trim().replace(/\/+$/, '');
@@ -247,7 +308,10 @@ export async function requestPreview(options: {
   formData.append('previewStart', String(options.previewStart));
   formData.append('previewDuration', String(options.previewDuration || 15));
 
-  const data = await postMultipartJson<PreviewResponse>(`${clean}/api/preview`, formData);
+  const data = await postMultipartJson<PreviewResponse>(`${clean}/api/preview`, formData, {
+    onProgress: options.onProgress,
+    onCancelReady: options.onCancelReady,
+  });
   return {
     ...data,
     beforeUrl: `${clean}${data.beforeUrl}`,
@@ -262,6 +326,8 @@ export async function requestRender(options: {
   beat?: SelectedMedia | null;
   params: StudioParams;
   outputFormat: OutputFormat;
+  onProgress?: (p: ProcessingProgress) => void;
+  onCancelReady?: (cancelFn: () => void) => void;
 }): Promise<RenderResponse> {
   const mode = options.engineMode ?? getDefaultEngineMode();
   if (mode === 'local' && isLocalEngineSupported) {
@@ -270,6 +336,8 @@ export async function requestRender(options: {
       beat: options.beat,
       params: options.params,
       outputFormat: options.outputFormat,
+      onProgress: options.onProgress,
+      onCancelReady: options.onCancelReady,
     });
   }
   const clean = options.serverUrl.trim().replace(/\/+$/, '');
@@ -279,11 +347,101 @@ export async function requestRender(options: {
   formData.append('params', JSON.stringify(options.params));
   formData.append('outputFormat', options.outputFormat);
 
-  const data = await postMultipartJson<RenderResponse>(`${clean}/api/render`, formData);
+  const data = await postMultipartJson<RenderResponse>(`${clean}/api/render`, formData, {
+    onProgress: options.onProgress,
+    onCancelReady: options.onCancelReady,
+  });
   return {
     ...data,
     downloadUrl: `${clean}${data.downloadUrl}`,
   };
+}
+
+export async function requestVisualizer(options: {
+  engineMode?: EngineMode;
+  serverUrl: string;
+  media: SelectedMedia;
+  beat?: SelectedMedia | null;
+  bgImage?: SelectedMedia | null;
+  params: StudioParams;
+  style?: VisualizerStyle;
+  onProgress?: (p: ProcessingProgress) => void;
+  onCancelReady?: (cancelFn: () => void) => void;
+}): Promise<RenderResponse> {
+  const mode = options.engineMode ?? getDefaultEngineMode();
+  if (mode === 'local' && isLocalEngineSupported) {
+    return await localRenderVisualizer({
+      media: options.media,
+      beat: options.beat,
+      bgImage: options.bgImage,
+      params: options.params,
+      style: options.style,
+      onProgress: options.onProgress,
+      onCancelReady: options.onCancelReady,
+    });
+  }
+  const clean = options.serverUrl.trim().replace(/\/+$/, '');
+  const formData = new FormData();
+  await appendMediaToFormData(formData, 'media', options.media);
+  if (options.beat) await appendMediaToFormData(formData, 'beat', options.beat);
+  if (options.bgImage) await appendMediaToFormData(formData, 'bgImage', options.bgImage);
+  formData.append('params', JSON.stringify(options.params));
+  formData.append('style', options.style || 'wave');
+
+  const data = await postMultipartJson<RenderResponse>(`${clean}/api/visualizer`, formData, {
+    onProgress: options.onProgress,
+    onCancelReady: options.onCancelReady,
+  });
+  return {
+    ...data,
+    downloadUrl: `${clean}${data.downloadUrl}`,
+  };
+}
+
+/**
+ * Lưu 1 chạm trực tiếp vào Thư viện điện thoại (album "Vocal Studio").
+ */
+export async function saveToGallery(downloadUrl: string, filename: string): Promise<string> {
+  if (Platform.OS === 'web') {
+    await saveOrShareFile(downloadUrl, filename, 'application/octet-stream');
+    return 'Đã tải file về máy tính.';
+  }
+
+  let localUri = downloadUrl;
+  if (/^https?:\/\//i.test(downloadUrl)) {
+    const destFile = new ExpoFile(Paths.cache, filename);
+    const downloaded = await ExpoFile.downloadFileAsync(downloadUrl, destFile, {
+      idempotent: true,
+    });
+    localUri = downloaded.uri;
+  }
+
+  const isAudio = /\.(mp3|wav|m4a|flac|ogg|aac)$/i.test(filename);
+  const granular: MediaLibrary.GranularPermission[] = isAudio
+    ? ['audio']
+    : ['video', 'photo'];
+
+  let perm = await MediaLibrary.requestPermissionsAsync(true, granular);
+  if (!perm.granted) {
+    perm = await MediaLibrary.requestPermissionsAsync(false, ['photo', 'video', 'audio']);
+  }
+  if (!perm.granted) {
+    throw new Error('Bạn chưa cấp quyền lưu vào Thư viện thiết bị.');
+  }
+
+  const asset = await MediaLibrary.Asset.create(localUri);
+
+  try {
+    const existingAlbum = await MediaLibrary.Album.get('Vocal Studio');
+    if (existingAlbum) {
+      await existingAlbum.add(asset);
+    } else {
+      await MediaLibrary.Album.create('Vocal Studio', [asset], true);
+    }
+    return 'Đã lưu vào Thư viện (album Vocal Studio).';
+  } catch {
+    return 'Đã lưu thành công vào Thư viện thiết bị.';
+  }
 }
 
 export async function saveOrShareFile(

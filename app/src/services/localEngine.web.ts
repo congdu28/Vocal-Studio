@@ -2,13 +2,30 @@ import {
   OutputFormat,
   PreviewResponse,
   ProbeResponse,
+  ProcessingProgress,
   RenderResponse,
   SelectedMedia,
   SeparateResponse,
   StudioParams,
+  VisualizerStyle,
 } from '../types/studio';
 
 export const isLocalEngineSupported = false;
+
+export class ProcessingCancelledError extends Error {
+  readonly isCancelled = true;
+  constructor() {
+    super('Đã hủy xử lý.');
+    this.name = 'ProcessingCancelledError';
+  }
+}
+
+export function isCancelledError(err: unknown): boolean {
+  return (
+    err instanceof ProcessingCancelledError ||
+    Boolean((err as { isCancelled?: boolean } | null)?.isCancelled)
+  );
+}
 
 export function getLocalEngineVersion(): string | null {
   return null;
@@ -25,6 +42,8 @@ export async function localProbe(_media: SelectedMedia): Promise<ProbeResponse> 
 export async function localSeparate(_options: {
   media: SelectedMedia;
   outputFormat?: 'mp3' | 'wav';
+  onProgress?: (p: ProcessingProgress) => void;
+  onCancelReady?: (cancelFn: () => void) => void;
 }): Promise<SeparateResponse> {
   unsupported();
 }
@@ -35,6 +54,9 @@ export async function localPreview(_options: {
   params: StudioParams;
   previewStart: number;
   previewDuration?: number;
+  skipWaveform?: boolean;
+  onProgress?: (p: ProcessingProgress) => void;
+  onCancelReady?: (cancelFn: () => void) => void;
 }): Promise<PreviewResponse> {
   unsupported();
 }
@@ -44,6 +66,20 @@ export async function localRender(_options: {
   beat?: SelectedMedia | null;
   params: StudioParams;
   outputFormat: OutputFormat;
+  onProgress?: (p: ProcessingProgress) => void;
+  onCancelReady?: (cancelFn: () => void) => void;
+}): Promise<RenderResponse> {
+  unsupported();
+}
+
+export async function localRenderVisualizer(_options: {
+  media: SelectedMedia;
+  beat?: SelectedMedia | null;
+  bgImage?: SelectedMedia | null;
+  params: StudioParams;
+  style?: VisualizerStyle;
+  onProgress?: (p: ProcessingProgress) => void;
+  onCancelReady?: (cancelFn: () => void) => void;
 }): Promise<RenderResponse> {
   unsupported();
 }
