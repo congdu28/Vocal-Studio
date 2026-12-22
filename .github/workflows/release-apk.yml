@@ -23,6 +23,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Resolve version
         id: version
@@ -118,37 +120,19 @@ jobs:
           name: ${{ steps.apk.outputs.apk_name }}
           path: ${{ steps.apk.outputs.apk_name }}
 
+      - name: Generate release notes
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          node scripts/extract-release-notes.js "${{ steps.version.outputs.version }}" "${{ steps.apk.outputs.apk_name }}" > release-notes.md
+          cat release-notes.md
+
       - name: Create or update GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.version.outputs.version }}
           name: Vocal Studio ${{ steps.version.outputs.version }}
-          body: |
-            ## 🎤 Vocal Studio ${{ steps.version.outputs.version }}
-
-            Bản cài đặt Android APK **ARM64 siêu gọn (~55 MB)** cho **Vocal Studio** — tối ưu giọng hát karaoke chuẩn phòng thu **100% OFFLINE ngay trên điện thoại** (không cần máy tính!).
-
-            ### Cách cài đặt
-            1. Tải file **`${{ steps.apk.outputs.apk_name }}`** ở mục **Assets** bên dưới (hoặc cập nhật 1 chạm ngay trong ứng dụng).
-            2. Mở file APK trên điện thoại Android để cài đặt (cho phép cài từ nguồn này nếu được hỏi).
-            3. Chọn video quay hát hoặc file ghi âm bất kỳ — mọi thao tác xử lý âm thanh/video chạy trực tiếp trên máy bằng FFmpeg 9.0.2!
-
-            ### Điểm mới nổi bật ở bản v2.4.1
-            - **Chất lượng xuất MP4 đúng mức đã chọn:** các mức **Nhẹ (720p · 2.5 Mbps)**, **Chuẩn (1080p · 5 Mbps)** và **Cao (1080p HQ · 8 Mbps)** luôn nén đúng độ phân giải và bitrate hiển thị; chỉ mức **Master** mới copy thẳng luồng hình gốc không giảm nét (**Giữ hình gốc (Copy nhanh) · AAC 320k**) khi không cắt/chỉnh hình ảnh
-            - **Chọn tỉ lệ khung hình khi xuất video (`Gốc / 9:16 / 16:9 / 1:1 / 4:5 / 3:4`)** cho cả **MP4 Video** và **Video Sóng Âm**:
-              - 3 kiểu lấp khung chuyên nghiệp: **Lấp đầy (Crop)**, **Nền mờ (Blur Fill)** và **Viền đen (Fit/Pad)**
-              - Đồng bộ trực tiếp giữa bảng chỉnh Studio, khung xem trước và hộp thoại Xuất file
-            - **Thêm chữ tiếng Việt nhiều lớp (`libass`, tối đa 12 lớp)** trên cả **MP4 Video** và **Video Sóng Âm**:
-              - Kéo thả trực tiếp trên khung video, căn nhanh Trên / Giữa / Dưới
-              - 5 kiểu chữ sẵn (*Cơ bản, Nền kính, Karaoke, Điện ảnh, Nổi bật*), chỉnh cỡ chữ, màu chữ, màu nền, đậm/nghiêng, hiệu ứng mờ dần
-              - Hẹn giờ hiện/ẩn từng lớp chữ theo giây (có nút **Lấy giây hiện tại**)
-            - **Chỉnh tốc độ video (`0.5× – 2.0×`)** kèm nút **Giữ cao độ giọng** (hoặc chế độ Slowed / Nightcore) đồng bộ cả lúc xem trước lẫn khi xuất MP4/Visualizer
-            - **Bộ lọc màu & chỉnh thông số 100% LGPLv3 Offline trên Android**:
-              - 8 bộ lọc sẵn: *Gốc, Sống động, Ấm áp, Mát lạnh, Điện ảnh, Cổ điển, Đen trắng, Mờ phim*
-              - 6 thanh trượt chi tiết: **Độ sáng, Tương phản, Bão hòa, Nhiệt độ màu, Độ nét, Viền tối (Vignette)**
-              - Nút **Màu & Chữ thật (FFmpeg)** kết xuất tức thì 1 khung hình chuẩn màu & chữ ngay trên máy để kiểm tra trước khi xuất
-            - **Giao diện Soft Glass `Giọng hát | Video`**, giữ nguyên toàn bộ sức mạnh v2.3/v2.2/v2.1: xuất đa chất lượng, xem trọn video realtime 0ms, lưu Thư viện 1 chạm, Preset cá nhân, APK ARM64 siêu gọn!
+          body_path: release-notes.md
           files: ${{ steps.apk.outputs.apk_name }}
           draft: false
           prerelease: false

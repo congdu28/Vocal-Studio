@@ -80,6 +80,8 @@ if (fs.existsSync(versionTsPath)) {
 console.log('');
 console.log(`✅ Đã nâng Vocal Studio lên ${tagVersion} (semver: ${semver}, versionCode: ${nextVersionCode})`);
 console.log('');
+console.log(`Nhớ thêm mục "## [${tagVersion}] - YYYY-MM-DD" vào CHANGELOG.md trước khi gắn tag để ghi chú cập nhật trong app hiển thị đúng thay đổi mới.`);
+console.log('');
 console.log('Chạy các lệnh sau để đẩy lên GitHub và tự động build APK release:');
 console.log(`  git add -A`);
 console.log(`  git commit -m "release: ${tagVersion}"`);

@@ -175,6 +175,21 @@ export interface SeparateResponse {
   mimeType: string;
 }
 
+export type ReleaseChangeKind = 'feat' | 'fix' | 'improve' | 'general';
+
+export interface ReleaseChangeItem {
+  title?: string;
+  text: string;
+  subItems?: string[];
+  kind: ReleaseChangeKind;
+}
+
+export interface ReleaseVersionNotes {
+  version: string;
+  publishedAt: string | null;
+  items: ReleaseChangeItem[];
+}
+
 export interface ReleaseInfo {
   currentVersion: string;
   latestVersion: string;
@@ -185,4 +200,6 @@ export interface ReleaseInfo {
   apkUrl: string | null;
   apkName: string | null;
   apkSize: number;
+  publishedAt?: string | null;
+  changelog?: ReleaseVersionNotes[];
 }

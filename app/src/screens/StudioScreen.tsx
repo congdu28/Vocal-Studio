@@ -55,7 +55,7 @@ import {
   loadCustomPresets,
   saveCustomPreset,
 } from '../services/customPresets';
-import { checkLatestRelease } from '../services/updater';
+import { checkLatestRelease, parseReleaseChangelog } from '../services/updater';
 import { RealtimeMonitorMode } from '../audio/realtimeDspSource';
 import {
   RealtimeAudioHandle,
@@ -1103,18 +1103,39 @@ export function StudioScreen() {
         >
           <View style={styles.innerContainer}>
             {/* Subtle Update Banner */}
-            {releaseInfo?.hasUpdate ? (
-              <Pressable
-                onPress={() => setUpdateModalOpen(true)}
-                style={styles.updateBanner}
-              >
-                <Ionicons name="cloud-download-outline" size={18} color={COLORS.accent} />
-                <Text style={styles.updateBannerText}>
-                  Có bản cập nhật mới <Text style={styles.monoBold}>{releaseInfo.latestVersion}</Text>
-                </Text>
-                <Ionicons name="chevron-forward" size={16} color={COLORS.labelSecondary} />
-              </Pressable>
-            ) : null}
+            {releaseInfo?.hasUpdate ? (() => {
+              const firstChange =
+                releaseInfo.changelog?.[0]?.items?.[0] ??
+                parseReleaseChangelog(releaseInfo.body)[0];
+              const teaser = firstChange
+                ? firstChange.title || firstChange.text
+                : null;
+              return (
+                <Pressable
+                  onPress={() => setUpdateModalOpen(true)}
+                  style={({ pressed }) => [
+                    styles.updateBanner,
+                    pressed && { opacity: 0.82 },
+                  ]}
+                >
+                  <View style={styles.updateBannerIcon}>
+                    <Ionicons name="sparkles" size={16} color={COLORS.accent} />
+                  </View>
+                  <View style={styles.updateBannerBody}>
+                    <Text style={styles.updateBannerText} numberOfLines={1}>
+                      Có bản cập nhật mới{' '}
+                      <Text style={styles.monoBold}>{releaseInfo.latestVersion}</Text>
+                    </Text>
+                    {teaser ? (
+                      <Text style={styles.updateBannerSub} numberOfLines={1}>
+                        {teaser}
+                      </Text>
+                    ) : null}
+                  </View>
+                  <Ionicons name="chevron-forward" size={16} color={COLORS.labelSecondary} />
+                </Pressable>
+              );
+            })() : null}
 
             {/* Subtle Offline Warning — chỉ hiện khi đang chọn chế độ Máy chủ PC */}
             {engineMode === 'server' &&
@@ -1292,6 +1313,7 @@ export function StudioScreen() {
                 releaseInfo={releaseInfo}
                 onSaveServer={handleSaveServer}
                 onReleaseUpdated={setReleaseInfo}
+                onOpenUpdateModal={() => setUpdateModalOpen(true)}
               />
             ) : null}
           </View>
@@ -1551,21 +1573,42 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   updateBanner: {
-    minHeight: TOUCH.minSize,
+    minHeight: 54,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 11,
     backgroundColor: COLORS.accentSoft,
     borderWidth: 1,
     borderColor: COLORS.accentBorder,
-    borderRadius: RADIUS.pill,
-    paddingHorizontal: 16,
+    borderRadius: RADIUS.card,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
     marginBottom: 12,
+    ...SQUIRCLE,
+  },
+  updateBannerIcon: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    backgroundColor: 'rgba(10, 132, 255, 0.22)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.accentBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...SQUIRCLE,
+  },
+  updateBannerBody: {
+    flex: 1,
   },
   updateBannerText: {
     ...TYPE.footnote,
     color: COLORS.label,
-    flex: 1,
+    fontWeight: '600',
+  },
+  updateBannerSub: {
+    ...TYPE.caption,
+    color: COLORS.labelSecondary,
+    marginTop: 1,
   },
   monoBold: {
     ...TYPE.mono,

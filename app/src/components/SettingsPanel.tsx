@@ -21,6 +21,8 @@ import {
   ApkDownloadProgress,
   checkLatestRelease,
   downloadAndInstallApk,
+  formatReleaseDate,
+  parseReleaseChangelog,
 } from '../services/updater';
 import {
   CacheStats,
@@ -38,6 +40,7 @@ interface SettingsPanelProps {
   releaseInfo: ReleaseInfo | null;
   onSaveServer: (url: string, online: boolean, caps?: AiCapabilities) => void;
   onReleaseUpdated: (info: ReleaseInfo) => void;
+  onOpenUpdateModal?: () => void;
 }
 
 export function SettingsPanel({
@@ -49,6 +52,7 @@ export function SettingsPanel({
   releaseInfo,
   onSaveServer,
   onReleaseUpdated,
+  onOpenUpdateModal,
 }: SettingsPanelProps) {
   const [draftUrl, setDraftUrl] = useState(serverUrl);
   const [testing, setTesting] = useState(false);
@@ -276,77 +280,213 @@ export function SettingsPanel({
       </View>
 
       {/* Update Section */}
-      <Text style={styles.sectionHeader}>CẬP NHẬT ỨNG DỤNG</Text>
-      <View style={styles.groupCard}>
-        <View style={styles.verRow}>
-          <View>
-            <Text style={styles.rowLabel}>Phiên bản hiện tại</Text>
-            <Text style={styles.rowSub}>
-              Mới nhất trên GitHub: {releaseInfo?.latestVersion || '—'}
-            </Text>
-          </View>
-          <Text style={styles.verMono}>{APP_VERSION}</Text>
-        </View>
+      {(() => {
+        const latestItems = releaseInfo
+          ? releaseInfo.changelog?.[0]?.items ?? parseReleaseChangelog(releaseInfo.body)
+          : [];
+        const previewItems = latestItems.slice(0, 3);
+        const releaseDate = formatReleaseDate(releaseInfo?.publishedAt);
+        const hasNewUpdate = Boolean(releaseInfo?.hasUpdate);
 
-        {downloading && progress ? (
-          <View style={styles.progressWrap}>
-            <View style={styles.barBg}>
-              <View style={[styles.barFill, { width: `${pct}%` }]} />
+        return (
+          <>
+            <Text style={styles.sectionHeader}>CẬP NHẬT ỨNG DỤNG</Text>
+            <View style={styles.groupCard}>
+              <View style={styles.verRow}>
+                <View style={{ flex: 1, paddingRight: 10 }}>
+                  <View style={styles.verTitleLine}>
+                    <Text style={styles.rowLabel}>Phiên bản hiện tại</Text>
+                    <Text style={styles.verMono}>{APP_VERSION}</Text>
+                  </View>
+                  <View style={styles.updateMetaRow}>
+                    {releaseInfo ? (
+                      <View
+                        style={[
+                          styles.updateStatusPill,
+                          hasNewUpdate
+                            ? styles.updateStatusPillNew
+                            : styles.updateStatusPillOk,
+                        ]}
+                      >
+                        <View
+                          style={[
+                            styles.updateStatusDot,
+                            {
+                              backgroundColor: hasNewUpdate
+                                ? COLORS.accent
+                                : COLORS.success,
+                            },
+                          ]}
+                        />
+                        <Text
+                          style={[
+                            styles.updateStatusPillText,
+                            {
+                              color: hasNewUpdate ? COLORS.accent : COLORS.success,
+                            },
+                          ]}
+                        >
+                          {hasNewUpdate
+                            ? `Có bản mới ${releaseInfo.latestVersion}`
+                            : 'Đã mới nhất'}
+                        </Text>
+                      </View>
+                    ) : (
+                      <Text style={styles.rowSub}>Chưa kiểm tra trên GitHub</Text>
+                    )}
+                    {releaseDate ? (
+                      <Text style={styles.rowSub}>{releaseDate}</Text>
+                    ) : null}
+                  </View>
+                </View>
+              </View>
+
+              {previewItems.length > 0 ? (
+                <View style={styles.changelogPreviewBox}>
+                  <Text style={styles.changelogPreviewHeading}>
+                    {`Có gì mới ở ${releaseInfo?.latestVersion || ''}`}
+                  </Text>
+                  <View style={styles.changelogPreviewList}>
+                    {previewItems.map((item, idx) => {
+                      const dotColor =
+                        item.kind === 'fix'
+                          ? COLORS.success
+                          : item.kind === 'improve'
+                            ? COLORS.warning
+                            : COLORS.accent;
+                      return (
+                        <View key={idx} style={styles.changelogPreviewRow}>
+                          <View
+                            style={[
+                              styles.changelogPreviewDot,
+                              { backgroundColor: dotColor },
+                            ]}
+                          />
+                          <Text style={styles.changelogPreviewText} numberOfLines={2}>
+                            {item.title ? (
+                              <>
+                                <Text style={styles.changelogPreviewTitle}>
+                                  {`${item.title}: `}
+                                </Text>
+                                {item.text}
+                              </>
+                            ) : (
+                              item.text
+                            )}
+                          </Text>
+                        </View>
+                      );
+                    })}
+                  </View>
+
+                  {onOpenUpdateModal ? (
+                    <Pressable
+                      onPress={onOpenUpdateModal}
+                      style={({ pressed }) => [
+                        styles.viewAllNotesBtn,
+                        pressed && { opacity: 0.72 },
+                      ]}
+                    >
+                      <Text style={styles.viewAllNotesText}>
+                        {latestItems.length > 3
+                          ? `Xem toàn bộ ${latestItems.length} thay đổi`
+                          : 'Xem toàn bộ thay đổi'}
+                      </Text>
+                      <Ionicons
+                        name="chevron-forward"
+                        size={14}
+                        color={COLORS.accent}
+                      />
+                    </Pressable>
+                  ) : null}
+                </View>
+              ) : null}
+
+              {downloading && progress ? (
+                <View style={styles.progressWrap}>
+                  <View style={styles.barBg}>
+                    <View
+                      style={[
+                        styles.barFill,
+                        { width: `${Math.max(2, pct)}%` },
+                      ]}
+                    />
+                  </View>
+                  <Text style={styles.progressText}>
+                    {pct}% · {formatBytes(progress.bytesWritten)} /{' '}
+                    {formatBytes(progress.totalBytes)}
+                  </Text>
+                </View>
+              ) : null}
+
+              <View style={styles.btnRow}>
+                <Pressable
+                  onPress={handleCheckUpdate}
+                  disabled={checking || downloading}
+                  style={({ pressed }) => [
+                    styles.secondaryBtn,
+                    (checking || downloading) && { opacity: 0.6 },
+                    pressed && { opacity: 0.8 },
+                  ]}
+                >
+                  {checking ? (
+                    <ActivityIndicator size="small" color={COLORS.label} />
+                  ) : (
+                    <Ionicons
+                      name="refresh-outline"
+                      size={18}
+                      color={COLORS.label}
+                    />
+                  )}
+                  <Text style={styles.secondaryBtnText}>Kiểm tra</Text>
+                </Pressable>
+
+                <Pressable
+                  onPress={handleInstallApk}
+                  disabled={!releaseInfo || downloading}
+                  style={({ pressed }) => [
+                    styles.primaryBtnFlex,
+                    (!releaseInfo || downloading) && { opacity: 0.55 },
+                    pressed && { opacity: 0.85 },
+                  ]}
+                >
+                  {downloading ? (
+                    <ActivityIndicator size="small" color="#FFFFFF" />
+                  ) : (
+                    <Ionicons
+                      name="download-outline"
+                      size={18}
+                      color="#FFFFFF"
+                    />
+                  )}
+                  <Text style={styles.primaryBtnText}>
+                    {Platform.OS === 'android'
+                      ? hasNewUpdate
+                        ? `Cài ${releaseInfo?.latestVersion || ''}`
+                        : 'Tải lại APK'
+                      : 'Releases'}
+                  </Text>
+                </Pressable>
+              </View>
+
+              {updateMsg ? (
+                <Text
+                  style={[
+                    styles.msgText,
+                    {
+                      color: updateMsg.ok
+                        ? COLORS.labelSecondary
+                        : COLORS.dangerText,
+                    },
+                  ]}
+                >
+                  {updateMsg.text}
+                </Text>
+              ) : null}
             </View>
-            <Text style={styles.progressText}>
-              {pct}% · {formatBytes(progress.bytesWritten)} / {formatBytes(progress.totalBytes)}
-            </Text>
-          </View>
-        ) : null}
-
-        <View style={styles.btnRow}>
-          <Pressable
-            onPress={handleCheckUpdate}
-            disabled={checking || downloading}
-            style={({ pressed }) => [
-              styles.secondaryBtn,
-              (checking || downloading) && { opacity: 0.6 },
-              pressed && { opacity: 0.8 },
-            ]}
-          >
-            {checking ? (
-              <ActivityIndicator size="small" color={COLORS.label} />
-            ) : (
-              <Ionicons name="refresh-outline" size={18} color={COLORS.label} />
-            )}
-            <Text style={styles.secondaryBtnText}>Kiểm tra</Text>
-          </Pressable>
-
-          <Pressable
-            onPress={handleInstallApk}
-            disabled={!releaseInfo || downloading}
-            style={({ pressed }) => [
-              styles.primaryBtnFlex,
-              (!releaseInfo || downloading) && { opacity: 0.55 },
-              pressed && { opacity: 0.85 },
-            ]}
-          >
-            {downloading ? (
-              <ActivityIndicator size="small" color="#FFFFFF" />
-            ) : (
-              <Ionicons name="download-outline" size={18} color="#FFFFFF" />
-            )}
-            <Text style={styles.primaryBtnText}>
-              {Platform.OS === 'android'
-                ? releaseInfo?.hasUpdate
-                  ? `Cài ${releaseInfo.latestVersion}`
-                  : 'Tải lại APK'
-                : 'Releases'}
-            </Text>
-          </Pressable>
-        </View>
-
-        {updateMsg ? (
-          <Text style={[styles.msgText, { color: updateMsg.ok ? COLORS.labelSecondary : COLORS.dangerText }]}>
-            {updateMsg.text}
-          </Text>
-        ) : null}
-      </View>
+          </>
+        );
+      })()}
 
       {/* Cache Cleanup Section (Native) */}
       {Platform.OS !== 'web' ? (
@@ -558,16 +698,110 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   barBg: {
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: '#3A3A3C',
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: 'rgba(255, 255, 255, 0.14)',
     overflow: 'hidden',
     marginBottom: 6,
   },
   barFill: {
     height: '100%',
-    borderRadius: 2,
+    borderRadius: 3,
     backgroundColor: COLORS.accent,
+  },
+  verTitleLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  updateMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 6,
+  },
+  updateStatusPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: RADIUS.pill,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  updateStatusPillNew: {
+    backgroundColor: COLORS.accentSoft,
+    borderColor: COLORS.accentBorder,
+  },
+  updateStatusPillOk: {
+    backgroundColor: COLORS.successSoft,
+    borderColor: 'rgba(50, 215, 75, 0.35)',
+  },
+  updateStatusDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  updateStatusPillText: {
+    ...TYPE.micro,
+    fontWeight: '700',
+  },
+  changelogPreviewBox: {
+    backgroundColor: 'rgba(10, 14, 24, 0.52)',
+    borderRadius: RADIUS.control,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.hairline,
+    padding: 12,
+    marginBottom: 14,
+    ...SQUIRCLE,
+  },
+  changelogPreviewHeading: {
+    ...TYPE.micro,
+    color: COLORS.labelTertiary,
+    fontWeight: '700',
+    letterSpacing: 0.4,
+    textTransform: 'uppercase',
+    marginBottom: 8,
+  },
+  changelogPreviewList: {
+    gap: 8,
+  },
+  changelogPreviewRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+  },
+  changelogPreviewDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    marginTop: 6,
+  },
+  changelogPreviewText: {
+    ...TYPE.footnote,
+    color: COLORS.labelSecondary,
+    flex: 1,
+    lineHeight: 18,
+  },
+  changelogPreviewTitle: {
+    color: COLORS.label,
+    fontWeight: '600',
+  },
+  viewAllNotesBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 10,
+    paddingTop: 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: COLORS.hairline,
+  },
+  viewAllNotesText: {
+    ...TYPE.caption,
+    color: COLORS.accent,
+    fontWeight: '600',
   },
   progressText: {
     ...TYPE.caption,
