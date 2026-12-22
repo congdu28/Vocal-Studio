@@ -1,11 +1,10 @@
 import React from 'react';
-import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import * as DocumentPicker from 'expo-document-picker';
-import * as ImagePicker from 'expo-image-picker';
 import { SelectedMedia } from '../types/studio';
 import { COLORS, RADIUS, SQUIRCLE, TOUCH, TYPE } from '../constants/theme';
 import { formatBytes, formatSeconds } from '../utils/format';
+import { pickAnyMediaFile, pickVideoFromGallery } from '../utils/media';
 
 interface MediaPickerCardProps {
   title: string;
@@ -14,14 +13,6 @@ interface MediaPickerCardProps {
   acceptMode: 'video-or-audio' | 'audio-only';
   onSelect: (media: SelectedMedia) => void;
   onClear?: () => void;
-}
-
-function guessIsVideo(mimeType?: string | null, name?: string | null): boolean {
-  const mt = (mimeType || '').toLowerCase();
-  if (mt.startsWith('video/')) return true;
-  if (mt.startsWith('audio/')) return false;
-  const n = (name || '').toLowerCase();
-  return /\.(mp4|mov|mkv|webm|avi|3gp|m4v)$/.test(n);
 }
 
 export function MediaPickerCard({
@@ -34,25 +25,8 @@ export function MediaPickerCard({
 }: MediaPickerCardProps) {
   const handlePickFromGallery = async () => {
     try {
-      if (Platform.OS !== 'web') {
-        const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-        if (!perm.granted) return;
-      }
-      const res = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['videos'],
-        quality: 1,
-      });
-      if (res.canceled || !res.assets?.length) return;
-      const asset = res.assets[0];
-      onSelect({
-        uri: asset.uri,
-        name: asset.fileName || `video_${Date.now()}.mp4`,
-        mimeType: asset.mimeType || 'video/mp4',
-        size: asset.fileSize,
-        isVideo: true,
-        durationSec: asset.duration ? asset.duration / 1000 : undefined,
-        webFile: asset.file,
-      });
+      const picked = await pickVideoFromGallery();
+      if (picked) onSelect(picked);
     } catch (err) {
       console.warn('Gallery picker error:', err);
     }
@@ -60,23 +34,8 @@ export function MediaPickerCard({
 
   const handlePickDocument = async () => {
     try {
-      const types = acceptMode === 'audio-only' ? ['audio/*'] : ['video/*', 'audio/*'];
-      const res = await DocumentPicker.getDocumentAsync({
-        type: types,
-        copyToCacheDirectory: true,
-        multiple: false,
-      });
-      if (res.canceled || !res.assets?.length) return;
-      const asset = res.assets[0];
-      const isVideo = guessIsVideo(asset.mimeType, asset.name);
-      onSelect({
-        uri: asset.uri,
-        name: asset.name || (isVideo ? 'video.mp4' : 'audio.m4a'),
-        mimeType: asset.mimeType || (isVideo ? 'video/mp4' : 'audio/mpeg'),
-        size: asset.size,
-        isVideo,
-        webFile: asset.file,
-      });
+      const picked = await pickAnyMediaFile(acceptMode);
+      if (picked) onSelect(picked);
     } catch (err) {
       console.warn('Document picker error:', err);
     }
@@ -143,7 +102,7 @@ export function MediaPickerCard({
             color={COLORS.accent}
           />
           <Text style={styles.btnText}>
-            {acceptMode === 'audio-only' ? 'Chọn Beat (.mp3 / .wav / .m4a)' : 'Chọn File'}
+            {acceptMode === 'audio-only' ? 'Chọn mọi file nhạc / beat' : 'Mọi file Nhạc / Video'}
           </Text>
         </Pressable>
       </View>

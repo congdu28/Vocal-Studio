@@ -24,6 +24,41 @@ function ensureTestFixtures() {
   );
   if (r1.status !== 0) throw new Error(`Create vocalWav failed: ${r1.stderr}`);
 
+  // 4s FLAC audio
+  const vocalFlac = path.join(TMP_TEST_DIR, 'vocal.flac');
+  const rFlac = spawnSync(
+    ffmpegPath,
+    ['-y', '-i', vocalWav, '-c:a', 'flac', vocalFlac],
+    { encoding: 'utf8' }
+  );
+  if (rFlac.status !== 0) throw new Error(`Create vocalFlac failed: ${rFlac.stderr}`);
+
+  // 4s OGG Vorbis/Opus audio
+  const vocalOgg = path.join(TMP_TEST_DIR, 'vocal.ogg');
+  const rOgg = spawnSync(
+    ffmpegPath,
+    ['-y', '-i', vocalWav, '-c:a', 'libopus', vocalOgg],
+    { encoding: 'utf8' }
+  );
+  if (rOgg.status !== 0) throw new Error(`Create vocalOgg failed: ${rOgg.stderr}`);
+
+  // 4s MKV video with MPEG2 codec (tests non-MP4 codec auto-transcode to H.264 MP4)
+  const videoMkv = path.join(TMP_TEST_DIR, 'clip.mkv');
+  const rMkv = spawnSync(
+    ffmpegPath,
+    [
+      '-y',
+      '-f', 'lavfi', '-i', 'testsrc=duration=3:size=320x240:rate=25',
+      '-f', 'lavfi', '-i', 'sine=frequency=300:duration=3',
+      '-c:v', 'mpeg2video', '-q:v', '8',
+      '-c:a', 'mp2',
+      '-shortest',
+      videoMkv,
+    ],
+    { encoding: 'utf8' }
+  );
+  if (rMkv.status !== 0) throw new Error(`Create videoMkv failed: ${rMkv.stderr}`);
+
   // 4s beat stereo
   const r2 = spawnSync(
     ffmpegPath,
@@ -64,12 +99,23 @@ function ensureTestFixtures() {
   );
   if (r4.status !== 0) throw new Error(`Create vocalVideo failed: ${r4.stderr}`);
 
-  return { vocalWav, beatWav, stereoSong, vocalVideo };
+  return { vocalWav, vocalFlac, vocalOgg, videoMkv, beatWav, stereoSong, vocalVideo };
+}
+
+function measureMeanVolumeDb(filePath) {
+  const res = spawnSync(
+    ffmpegPath,
+    ['-hide_banner', '-i', filePath, '-af', 'volumedetect', '-f', 'null', '-'],
+    { encoding: 'utf8' }
+  );
+  const m = /mean_volume:\s*(-?\d+(?:\.\d+)?)\s*dB/.exec(res.stderr || '');
+  if (!m) throw new Error(`Could not measure mean_volume for ${filePath}`);
+  return parseFloat(m[1]);
 }
 
 async function runTests() {
   console.log('1. Creating synthetic test fixtures...');
-  const { vocalWav, beatWav, stereoSong, vocalVideo } = ensureTestFixtures();
+  const { vocalWav, vocalFlac, vocalOgg, videoMkv, beatWav, stereoSong, vocalVideo } = ensureTestFixtures();
 
   const app = createApp();
   const server = http.createServer(app);
@@ -190,8 +236,54 @@ async function runTests() {
     createdFiles.push(mixJson.filename);
     console.log(`   OK: ${mixJson.filename}, duration=${mixProbe.duration}s, size=${mixJson.sizeBytes}B`);
 
+    // Test 6: Diverse formats (.flac, .ogg opus, .mkv mpeg2 -> h264 mp4)
+    console.log('7. Testing universal formats (.flac, .ogg opus, .mkv mpeg2->mp4)...');
+    for (const [label, filePath, fname, mime] of [
+      ['FLAC', vocalFlac, 'vocal.flac', 'audio/flac'],
+      ['OGG', vocalOgg, 'vocal.ogg', 'audio/ogg'],
+    ]) {
+      const f = new FormData();
+      f.append('media', new Blob([fs.readFileSync(filePath)], { type: mime }), fname);
+      const pr = await fetch(`${baseUrl}/api/probe`, { method: 'POST', body: f });
+      const pj = await pr.json();
+      assert.strictEqual(pr.status, 200, `${label} probe failed: ${JSON.stringify(pj)}`);
+      assert(pj.probe.hasAudio && pj.waveform.length === 72, `${label} must probe audio + 72 bars`);
+      console.log(`   OK: ${label} probed (codec=${pj.probe.audioCodec})`);
+    }
+    const mkvForm = new FormData();
+    mkvForm.append('media', new Blob([fs.readFileSync(videoMkv)], { type: 'video/x-matroska' }), 'clip.mkv');
+    mkvForm.append('outputFormat', 'mp4');
+    mkvForm.append('params', JSON.stringify({ presetId: 'acoustic' }));
+    const mkvRes = await fetch(`${baseUrl}/api/render`, { method: 'POST', body: mkvForm });
+    const mkvJson = await mkvRes.json();
+    assert.strictEqual(mkvRes.status, 200, `MKV render failed: ${JSON.stringify(mkvJson)}`);
+    const mkvOutPath = path.resolve(__dirname, '../tmp', mkvJson.filename);
+    const mkvProbe = await probeMedia(mkvOutPath);
+    assert.strictEqual(mkvProbe.videoCodec, 'h264', `Expected transcoded h264, got ${mkvProbe.videoCodec}`);
+    assert.strictEqual(mkvProbe.hasAudio, true);
+    createdFiles.push(mkvJson.filename);
+    console.log(`   OK: MKV(mpeg2) auto-transcoded to MP4(${mkvProbe.videoCodec})`);
+
+    // Test 7: vocalGain in single-file mode must measurably change loudness even with loudnorm=true
+    console.log('8. Testing vocalGain effect in single-file mode (50% vs 160% with loudnorm=true)...');
+    const vols = [];
+    for (const gain of [50, 160]) {
+      const gf = new FormData();
+      gf.append('media', new Blob([fs.readFileSync(vocalWav)], { type: 'audio/wav' }), 'vocal.wav');
+      gf.append('outputFormat', 'mp3');
+      gf.append('params', JSON.stringify({ presetId: 'acoustic', vocalGain: gain, loudnorm: true }));
+      const gr = await fetch(`${baseUrl}/api/render`, { method: 'POST', body: gf });
+      const gj = await gr.json();
+      assert.strictEqual(gr.status, 200, `vocalGain ${gain} render failed`);
+      const gp = path.resolve(__dirname, '../tmp', gj.filename);
+      vols.push(measureMeanVolumeDb(gp));
+      createdFiles.push(gj.filename);
+    }
+    assert(vols[1] > vols[0] + 4, `Expected 160% (${vols[1]}dB) to be >4dB louder than 50% (${vols[0]}dB)`);
+    console.log(`   OK: vocalGain 50%=${vols[0]}dB vs 160%=${vols[1]}dB`);
+
     console.log('');
-    console.log('✅ ALL V1.1 SERVER TESTS PASSED!');
+    console.log('✅ ALL V1.3 SERVER TESTS PASSED!');
   } finally {
     server.close();
     for (const f of createdFiles) {

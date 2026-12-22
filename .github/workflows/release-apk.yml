@@ -127,12 +127,14 @@ jobs:
             3. Chạy `npm start` trên máy tính (cùng Wi-Fi), nhập địa chỉ IP hiển thị trên terminal vào app để bắt đầu xử lý âm thanh/video bằng FFmpeg.
 
             ### Tính năng nổi bật
-            - **Giao diện chuẩn Apple HIG** (Dark Mode dịu mắt, kính mờ translucent/blur cho toolbar & tab bar, continuous corners, font SF Pro / SF Mono cố định số)
-            - **Hero Waveform thực tế** trích xuất trực tiếp từ file video/audio + kéo scrub chọn đoạn nghe thử & nút so sánh **Gốc / Studio**
-            - **Progressive Disclosure** với **Undo / Redo**, thanh chỉnh chính (**Volume**, **Pitch/Tone `rubberband`**, **Reverb**) & Bottom Sheet chuyên sâu (**EQ & Sạch**, **Không gian**, **Beat & Cắt**)
-            - **Thu âm trực tiếp trong app** (kèm phát Beat & đếm ngược 3s)
-            - **Tách giọng / Beat AI** (tự dùng Demucs nếu có, fallback Smart Studio DSP)
-            - **Cập nhật APK trực tiếp ngay trong app** từ GitHub Releases
+            - **Nhận mọi định dạng nhạc & video** (`type: '*/*'` trên Android SAF + tự động transcode các codec không chuẩn MP4 như VP8/VP9/MPEG2/WMV/FLV sang H.264 MP4)
+            - **Sửa lỗi logic hiệu ứng DSP:**
+              - Thanh **Âm lượng (Volume)** hoạt động thực tế cả ở chế độ 1 file khi bật `-14 LUFS`
+              - Pre-delay trên **Reverb** & **Echo** chống méo pha / comb-filtering và giữ nguyên thời lượng video
+              - **Khử vang sâu (De-reverb)** mượt hơn, không cắt cụt giọng nhỏ
+              - **Preview & Export** dùng chung đúng 1 chuỗi DSP
+            - **Tinh chỉnh chuyên sâu gọn nhẹ hơn:** gộp thành 1 nút duy nhất kèm tóm tắt thông số, Bottom Sheet 2 tab gọn gàng với nút **Đặt lại / Nghe thử ngay / Xong** và nút **1-tap Nghe thử Studio** tự phát ngay sau khi xử lý
+            - **Giao diện Apple HIG** (Dark Mode kính mờ, Hero Waveform, Pitch/Tone `rubberband`, Undo/Redo, Thu âm, Tách AI, tự cập nhật APK)
           files: ${{ steps.apk.outputs.apk_name }}
           draft: false
           prerelease: false

@@ -11,10 +11,10 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
-import * as DocumentPicker from 'expo-document-picker';
 import { COLORS, RADIUS, SQUIRCLE, TOUCH, TYPE } from '../constants/theme';
 import { INITIAL_PARAMS, PRESETS } from '../constants/presets';
 import { APP_VERSION } from '../constants/version';
+import { pickAnyMediaFile, pickVideoFromGallery } from '../utils/media';
 import {
   AiCapabilities,
   OutputFormat,
@@ -61,13 +61,6 @@ function formatPitch(st: number): string {
   return `${st > 0 ? '+' : ''}${st.toFixed(1)} st`;
 }
 
-function guessIsVideo(mimeType?: string | null, name?: string | null): boolean {
-  const mt = (mimeType || '').toLowerCase();
-  if (mt.startsWith('video/')) return true;
-  if (mt.startsWith('audio/')) return false;
-  return /\.(mp4|mov|mkv|webm|avi|3gp|m4v)$/i.test(name || '');
-}
-
 export function StudioScreen() {
   const insets = useSafeAreaInsets();
 
@@ -95,14 +88,16 @@ export function StudioScreen() {
   const [trimEndText, setTrimEndText] = useState('0');
 
   const [sheetOpen, setSheetOpen] = useState(false);
-  const [sheetSection, setSheetSection] = useState<SheetSection>('eq');
+  const [sheetSection, setSheetSection] = useState<SheetSection>('tone');
 
   const [exportOpen, setExportOpen] = useState(false);
   const [outputFormat, setOutputFormat] = useState<OutputFormat>('mp4');
 
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewResult, setPreviewResult] = useState<PreviewResponse | null>(null);
+  const [previewDirty, setPreviewDirty] = useState(false);
   const [previewMode, setPreviewMode] = useState<'before' | 'after'>('after');
+  const autoPlayAfterPreviewRef = useRef(false);
 
   const [renderLoading, setRenderLoading] = useState(false);
   const [renderResult, setRenderResult] = useState<RenderResponse | null>(null);
@@ -165,6 +160,7 @@ export function StudioScreen() {
     else if (outputFormat === 'mp4') setOutputFormat('mp3');
 
     setPreviewResult(null);
+    setPreviewDirty(false);
     setRenderResult(null);
     setPreviewStart(0);
     setErrorMsg(null);
@@ -176,10 +172,17 @@ export function StudioScreen() {
           const res = await requestProbe({ serverUrl, media });
           if (cancelled) return;
           if (res.waveform) setWaveformPeaks(res.waveform);
-          if (res.probe?.duration) {
+          if (res.probe) {
+            const actualIsVideo = Boolean(res.probe.hasVideo);
+            if (actualIsVideo) setOutputFormat('mp4');
+            else setOutputFormat((prev) => (prev === 'mp4' ? 'mp3' : prev));
             setMedia((prev) =>
               prev && prev.uri === media.uri
-                ? { ...prev, durationSec: res.probe.duration }
+                ? {
+                    ...prev,
+                    isVideo: actualIsVideo,
+                    durationSec: res.probe.duration || prev.durationSec,
+                  }
                 : prev
             );
           }
@@ -193,6 +196,22 @@ export function StudioScreen() {
     }
   }, [media?.uri]);
 
+  // Auto-play newly generated preview immediately when triggered by 1-tap Smart Play
+  useEffect(() => {
+    if (!previewResult || !autoPlayAfterPreviewRef.current) return;
+    autoPlayAfterPreviewRef.current = false;
+    const t = setTimeout(() => {
+      try {
+        beforePlayer.pause();
+        afterPlayer.seekTo(0);
+        afterPlayer.play();
+      } catch {
+        // ignore playback start errors
+      }
+    }, 80);
+    return () => clearTimeout(t);
+  }, [previewResult?.afterUrl]);
+
   // Undo / Redo helpers
   const pushSnapshot = (snapshot: StudioParams) => {
     setPastHistory((prev) => [...prev.slice(-(MAX_HISTORY - 1)), snapshot]);
@@ -205,6 +224,7 @@ export function StudioScreen() {
       const last = prev[prev.length - 1];
       setFutureHistory((f) => [paramsRef.current, ...f.slice(0, MAX_HISTORY - 1)]);
       setParams(last);
+      setPreviewDirty(true);
       return prev.slice(0, -1);
     });
   };
@@ -215,6 +235,7 @@ export function StudioScreen() {
       const next = prev[0];
       setPastHistory((p) => [...p.slice(-(MAX_HISTORY - 1)), paramsRef.current]);
       setParams(next);
+      setPreviewDirty(true);
       return prev.slice(1);
     });
   };
@@ -227,6 +248,7 @@ export function StudioScreen() {
     if (commitImmediately) {
       pushSnapshot(paramsRef.current);
       setParams((prev) => ({ ...prev, [key]: val }));
+      setPreviewDirty(true);
       pendingDragSnapshotRef.current = null;
       return;
     }
@@ -234,6 +256,7 @@ export function StudioScreen() {
       pendingDragSnapshotRef.current = paramsRef.current;
     }
     setParams((prev) => ({ ...prev, [key]: val }));
+    setPreviewDirty(true);
   };
 
   const commitPendingHistory = () => {
@@ -249,8 +272,24 @@ export function StudioScreen() {
       ...prev,
       ...preset.params,
       presetId: preset.id,
+      // Giữ lại tone/key và đồng bộ beat người dùng đã chỉnh
+      pitchSemitones: prev.pitchSemitones,
       syncMs: prev.syncMs,
     }));
+    setPreviewDirty(true);
+  };
+
+  const handleResetPreset = () => {
+    const current = PRESETS.find((p) => p.id === paramsRef.current.presetId) || PRESETS[0];
+    pushSnapshot(paramsRef.current);
+    setParams((prev) => ({
+      ...prev,
+      ...current.params,
+      presetId: current.id,
+    }));
+    setTrimStartText('0');
+    setTrimEndText('0');
+    setPreviewDirty(true);
   };
 
   const buildCurrentParams = (): StudioParams => {
@@ -272,33 +311,29 @@ export function StudioScreen() {
 
   const handlePickMedia = async () => {
     try {
-      const res = await DocumentPicker.getDocumentAsync({
-        type: ['video/*', 'audio/*'],
-        copyToCacheDirectory: true,
-        multiple: false,
-      });
-      if (res.canceled || !res.assets?.length) return;
-      const asset = res.assets[0];
-      const isVideo = guessIsVideo(asset.mimeType, asset.name);
-      setMedia({
-        uri: asset.uri,
-        name: asset.name || (isVideo ? 'video.mp4' : 'audio.m4a'),
-        mimeType: asset.mimeType || (isVideo ? 'video/mp4' : 'audio/mpeg'),
-        size: asset.size,
-        isVideo,
-        webFile: asset.file,
-      });
+      const picked = await pickAnyMediaFile('video-or-audio');
+      if (picked) setMedia(picked);
     } catch (err) {
       console.warn('Picker error:', err);
     }
   };
 
-  const handlePreview = async () => {
+  const handlePickVideo = async () => {
+    try {
+      const picked = await pickVideoFromGallery();
+      if (picked) setMedia(picked);
+    } catch (err) {
+      console.warn('Video gallery error:', err);
+    }
+  };
+
+  const handlePreview = async (autoPlay = true) => {
     if (!media) return;
     beforePlayer.pause();
     afterPlayer.pause();
     setErrorMsg(null);
     setPreviewLoading(true);
+    autoPlayAfterPreviewRef.current = autoPlay;
     try {
       const res = await requestPreview({
         serverUrl,
@@ -309,13 +344,26 @@ export function StudioScreen() {
         previewDuration: 15,
       });
       setPreviewResult(res);
+      setPreviewDirty(false);
       setPreviewMode('after');
       setServerOnline(true);
       if (res.waveform) setWaveformPeaks(res.waveform);
-      if (res.duration && !media.durationSec) {
-        setMedia((prev) => (prev ? { ...prev, durationSec: res.duration } : prev));
+      if (res.probe) {
+        const actualIsVideo = Boolean(res.probe.hasVideo);
+        if (actualIsVideo) setOutputFormat('mp4');
+        else setOutputFormat((prev) => (prev === 'mp4' ? 'mp3' : prev));
+        setMedia((prev) =>
+          prev
+            ? {
+                ...prev,
+                isVideo: actualIsVideo,
+                durationSec: res.duration || prev.durationSec,
+              }
+            : prev
+        );
       }
     } catch (err: any) {
+      autoPlayAfterPreviewRef.current = false;
       const msg = err?.message || 'Không tạo được bản nghe thử.';
       setErrorMsg(msg);
       if (/fetch|network|abort/i.test(msg)) setServerOnline(false);
@@ -324,9 +372,10 @@ export function StudioScreen() {
     }
   };
 
-  const handleTogglePlay = () => {
-    if (!previewResult) {
-      void handlePreview();
+  const handleSmartPlay = () => {
+    if (!media || previewLoading) return;
+    if (!previewResult || previewDirty) {
+      void handlePreview(true);
       return;
     }
     if (activeStatus.playing) {
@@ -354,11 +403,13 @@ export function StudioScreen() {
 
   const handleScrubRatio = (ratio: number) => {
     const dur = media?.durationSec || 180;
-    if (previewResult) {
+    if (previewResult && !previewDirty) {
       const prevDur = activeStatus.duration || previewResult.previewDuration || 15;
       activePlayer.seekTo(ratio * prevDur);
     } else {
-      setPreviewStart(Math.max(0, Math.floor(ratio * Math.max(10, dur - 5))));
+      const nextStart = Math.max(0, Math.floor(ratio * Math.max(10, dur - 5)));
+      setPreviewStart(nextStart);
+      if (previewResult) setPreviewDirty(true);
     }
   };
 
@@ -478,51 +529,46 @@ export function StudioScreen() {
                   currentTimeSec={activeStatus.currentTime || 0}
                   previewStartSec={previewStart}
                   hasPreview={Boolean(previewResult)}
+                  previewDirty={previewDirty}
                   previewMode={previewMode}
                   isPlaying={isPlaying}
                   onSwitchPreviewMode={handleSwitchPreviewMode}
                   onScrubRatio={handleScrubRatio}
                   onPickMedia={handlePickMedia}
+                  onPickVideo={handlePickVideo}
                   onGoRecord={() => setActiveTab('record')}
                   onClearMedia={() => setMedia(null)}
                 />
 
-                {/* Core Transport Row (all >= 44x44pt, gap: 12pt) */}
+                {/* 1-tap Smart Transport Row (all >= 44x44pt, gap: 12pt) */}
                 <View style={styles.transportRow}>
                   <Pressable
-                    onPress={handleTogglePlay}
+                    onPress={handleSmartPlay}
                     disabled={!media || previewLoading}
-                    accessibilityLabel={isPlaying ? 'Tạm dừng' : 'Phát nghe thử'}
+                    accessibilityLabel={isPlaying && !previewDirty ? 'Tạm dừng' : 'Nghe Studio'}
                     style={({ pressed }) => [
-                      styles.playCircle48,
+                      styles.smartPlayBtn,
                       (!media || previewLoading) && styles.disabledBtn,
-                      pressed && { opacity: 0.8 },
-                    ]}
-                  >
-                    <Ionicons
-                      name={isPlaying ? 'pause' : 'play'}
-                      size={22}
-                      color="#FFFFFF"
-                      style={!isPlaying ? { marginLeft: 2 } : undefined}
-                    />
-                  </Pressable>
-
-                  <Pressable
-                    onPress={handlePreview}
-                    disabled={!media || previewLoading}
-                    style={({ pressed }) => [
-                      styles.previewActionBtn,
-                      (!media || previewLoading) && styles.disabledBtn,
-                      pressed && { opacity: 0.8 },
+                      pressed && { opacity: 0.85 },
                     ]}
                   >
                     {previewLoading ? (
-                      <ActivityIndicator size="small" color={COLORS.accent} />
+                      <ActivityIndicator size="small" color="#FFFFFF" />
                     ) : (
-                      <Ionicons name="headset-outline" size={18} color={COLORS.accent} />
+                      <Ionicons
+                        name={isPlaying && !previewDirty ? 'pause' : 'play'}
+                        size={20}
+                        color="#FFFFFF"
+                      />
                     )}
-                    <Text style={styles.previewActionText}>
-                      {previewLoading ? 'Đang xử lý...' : 'Nghe thử 15s'}
+                    <Text style={styles.smartPlayText}>
+                      {previewLoading
+                        ? 'Đang tạo 15s...'
+                        : isPlaying && !previewDirty
+                          ? 'Tạm dừng'
+                          : previewResult && !previewDirty
+                            ? 'Phát Studio'
+                            : 'Nghe thử Studio'}
                     </Text>
                   </Pressable>
 
@@ -535,8 +581,16 @@ export function StudioScreen() {
                   </Pressable>
 
                   <Pressable
+                    onPress={handlePickVideo}
+                    accessibilityLabel="Chọn video từ thư viện"
+                    style={({ pressed }) => [styles.transportIconBtn, pressed && { opacity: 0.75 }]}
+                  >
+                    <Ionicons name="images-outline" size={20} color={COLORS.label} />
+                  </Pressable>
+
+                  <Pressable
                     onPress={handlePickMedia}
-                    accessibilityLabel="Đổi file video hoặc ghi âm"
+                    accessibilityLabel="Chọn mọi file nhạc hoặc video"
                     style={({ pressed }) => [styles.transportIconBtn, pressed && { opacity: 0.75 }]}
                   >
                     <Ionicons name="folder-open-outline" size={20} color={COLORS.label} />
@@ -605,34 +659,22 @@ export function StudioScreen() {
                   />
                 </View>
 
-                {/* Deep Controls Entry Pills (open translucent Bottom Sheet) */}
-                <Text style={styles.sectionLabel}>TINH CHỈNH CHUYÊN SÂU</Text>
-                <View style={styles.sheetEntryRow}>
-                  {(
-                    [
-                      { id: 'eq', label: 'EQ & Sạch', icon: 'options-outline' },
-                      { id: 'space', label: 'Không gian', icon: 'pulse-outline' },
-                      { id: 'beat', label: beat ? 'Beat (Đã gắn)' : 'Beat & Cắt', icon: 'layers-outline' },
-                    ] as const
-                  ).map((item) => (
-                    <Pressable
-                      key={item.id}
-                      onPress={() => openDeepSheet(item.id)}
-                      style={({ pressed }) => [
-                        styles.sheetEntryBtn,
-                        item.id === 'beat' && beat && styles.sheetEntryBtnActive,
-                        pressed && { opacity: 0.78 },
-                      ]}
-                    >
-                      <Ionicons
-                        name={item.icon}
-                        size={18}
-                        color={item.id === 'beat' && beat ? COLORS.accent : COLORS.label}
-                      />
-                      <Text style={styles.sheetEntryText}>{item.label}</Text>
-                    </Pressable>
-                  ))}
-                </View>
+                {/* Single Streamlined Entry Bar to Deep Controls Bottom Sheet */}
+                <Pressable
+                  onPress={() => openDeepSheet('tone')}
+                  style={({ pressed }) => [styles.deepBar, pressed && { opacity: 0.78 }]}
+                >
+                  <View style={styles.deepBarIcon}>
+                    <Ionicons name="options-outline" size={20} color={COLORS.accent} />
+                  </View>
+                  <View style={styles.deepBarMeta}>
+                    <Text style={styles.deepBarTitle}>Tinh chỉnh chuyên sâu</Text>
+                    <Text style={styles.deepBarSub} numberOfLines={1}>
+                      {`Ồn ${params.denoise}% · Vang ${params.dereverb}% · Echo ${params.echo}%${beat ? ' · Beat' : ''}`}
+                    </Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={20} color={COLORS.labelTertiary} />
+                </Pressable>
               </>
             ) : null}
 
@@ -767,7 +809,7 @@ export function StudioScreen() {
         </GlassSurface>
       </View>
 
-      {/* Deep Controls Bottom Sheet */}
+      {/* Streamlined Deep Controls Bottom Sheet */}
       <StudioBottomSheet
         visible={sheetOpen}
         section={sheetSection}
@@ -776,12 +818,21 @@ export function StudioScreen() {
         trimStartText={trimStartText}
         trimEndText={trimEndText}
         aiCapabilities={aiCapabilities}
+        previewLoading={previewLoading}
+        previewDirty={previewDirty}
+        isPlaying={isPlaying}
+        hasMedia={Boolean(media)}
         onChangeSection={setSheetSection}
         onUpdateParam={updateParam}
         onCommitHistory={commitPendingHistory}
-        onSelectBeat={setBeat}
+        onSelectBeat={(nextBeat) => {
+          setBeat(nextBeat);
+          if (previewResult) setPreviewDirty(true);
+        }}
         onTrimStartChange={setTrimStartText}
         onTrimEndChange={setTrimEndText}
+        onResetPreset={handleResetPreset}
+        onSmartPlay={handleSmartPlay}
         onClose={() => setSheetOpen(false)}
       />
 
@@ -954,32 +1005,22 @@ const styles = StyleSheet.create({
     marginTop: 14,
     marginBottom: 20,
   },
-  playCircle48: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: COLORS.accentFill,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  previewActionBtn: {
+  smartPlayBtn: {
     flex: 1,
-    minHeight: TOUCH.minSize,
+    minHeight: 48,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    paddingHorizontal: 14,
+    paddingHorizontal: 16,
     borderRadius: RADIUS.control,
-    backgroundColor: COLORS.surface,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: COLORS.hairlineStrong,
+    backgroundColor: COLORS.accentFill,
     ...SQUIRCLE,
   },
-  previewActionText: {
+  smartPlayText: {
     ...TYPE.subheadline,
-    color: COLORS.label,
-    fontWeight: '600',
+    color: '#FFFFFF',
+    fontWeight: '700',
   },
   transportIconBtn: {
     width: TOUCH.minSize,
@@ -1032,34 +1073,41 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.hairline,
     marginVertical: 8,
   },
-  sheetEntryRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: TOUCH.gap,
-  },
-  sheetEntryBtn: {
-    flexGrow: 1,
-    minWidth: 100,
-    minHeight: TOUCH.minSize,
+  deepBar: {
+    minHeight: 60,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    paddingHorizontal: 12,
-    borderRadius: RADIUS.control,
+    gap: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: RADIUS.card,
     backgroundColor: COLORS.surface,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: COLORS.hairline,
     ...SQUIRCLE,
   },
-  sheetEntryBtnActive: {
-    borderColor: COLORS.accentBorder,
+  deepBarIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: RADIUS.control,
     backgroundColor: COLORS.accentSoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...SQUIRCLE,
   },
-  sheetEntryText: {
+  deepBarMeta: {
+    flex: 1,
+  },
+  deepBarTitle: {
     ...TYPE.subheadline,
     color: COLORS.label,
-    fontWeight: '500',
+    fontWeight: '600',
+  },
+  deepBarSub: {
+    ...TYPE.caption,
+    ...TYPE.mono,
+    color: COLORS.labelSecondary,
+    marginTop: 2,
   },
   tabBar: {
     position: 'absolute',

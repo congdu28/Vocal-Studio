@@ -25,8 +25,8 @@ const storage = multer.diskStorage({
     cb(null, TMP_DIR);
   },
   filename: (_req, file, cb) => {
-    const ext = path.extname(file.originalname || '').toLowerCase() || '.bin';
-    const safeExt = ext.replace(/[^a-z0-9.]/g, '') || '.bin';
+    const ext = path.extname(file.originalname || '').toLowerCase() || '.media';
+    const safeExt = ext.replace(/[^a-z0-9.]/g, '') || '.media';
     cb(null, `upload_${uuidv4().slice(0, 12)}${safeExt}`);
   },
 });

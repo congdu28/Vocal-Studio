@@ -1,10 +1,10 @@
 import React from 'react';
 import {
+  ActivityIndicator,
   Modal,
   Pressable,
   ScrollView,
   StyleSheet,
-  Switch,
   Text,
   TextInput,
   View,
@@ -16,7 +16,7 @@ import { GlassSurface } from './GlassSurface';
 import { StudioSlider } from './StudioSlider';
 import { MediaPickerCard } from './MediaPickerCard';
 
-export type SheetSection = 'eq' | 'space' | 'beat';
+export type SheetSection = 'tone' | 'fx';
 
 interface StudioBottomSheetProps {
   visible: boolean;
@@ -26,12 +26,18 @@ interface StudioBottomSheetProps {
   trimStartText: string;
   trimEndText: string;
   aiCapabilities?: AiCapabilities;
+  previewLoading: boolean;
+  previewDirty: boolean;
+  isPlaying: boolean;
+  hasMedia: boolean;
   onChangeSection: (s: SheetSection) => void;
   onUpdateParam: <K extends keyof StudioParams>(key: K, val: StudioParams[K], commit?: boolean) => void;
   onCommitHistory: () => void;
   onSelectBeat: (beat: SelectedMedia | null) => void;
   onTrimStartChange: (v: string) => void;
   onTrimEndChange: (v: string) => void;
+  onResetPreset: () => void;
+  onSmartPlay: () => void;
   onClose: () => void;
 }
 
@@ -39,6 +45,38 @@ function formatDbFrom100(val: number, maxDb: number): string {
   const db = (val / 100) * maxDb;
   const sign = db > 0.05 ? '+' : '';
   return `${sign}${db.toFixed(1)} dB`;
+}
+
+interface TogglePillProps {
+  label: string;
+  icon: keyof typeof Ionicons.glyphMap;
+  active: boolean;
+  onPress: () => void;
+}
+
+function TogglePill({ label, icon, active, onPress }: TogglePillProps) {
+  return (
+    <Pressable
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.togglePill,
+        active && styles.togglePillActive,
+        pressed && { opacity: 0.78 },
+      ]}
+    >
+      <Ionicons
+        name={icon}
+        size={17}
+        color={active ? COLORS.accent : COLORS.labelSecondary}
+      />
+      <Text
+        style={[styles.togglePillText, active && styles.togglePillTextActive]}
+        numberOfLines={1}
+      >
+        {label}
+      </Text>
+    </Pressable>
+  );
 }
 
 export function StudioBottomSheet({
@@ -49,12 +87,18 @@ export function StudioBottomSheet({
   trimStartText,
   trimEndText,
   aiCapabilities,
+  previewLoading,
+  previewDirty,
+  isPlaying,
+  hasMedia,
   onChangeSection,
   onUpdateParam,
   onCommitHistory,
   onSelectBeat,
   onTrimStartChange,
   onTrimEndChange,
+  onResetPreset,
+  onSmartPlay,
   onClose,
 }: StudioBottomSheetProps) {
   return (
@@ -63,12 +107,10 @@ export function StudioBottomSheet({
         <Pressable style={styles.dismissArea} onPress={onClose} />
 
         <GlassSurface strong intensity={85} style={styles.sheet}>
-          {/* Grabber handle */}
           <View style={styles.grabberWrap}>
             <View style={styles.grabber} />
           </View>
 
-          {/* Header */}
           <View style={styles.header}>
             <Text style={styles.title}>Tinh chỉnh chuyên sâu</Text>
             <Pressable
@@ -80,13 +122,12 @@ export function StudioBottomSheet({
             </Pressable>
           </View>
 
-          {/* Segmented Control */}
+          {/* 2 Streamlined Tabs — zero duplicate controls with main screen */}
           <View style={styles.segmented}>
             {(
               [
-                { id: 'eq', label: 'EQ & Sạch' },
-                { id: 'space', label: 'Không gian' },
-                { id: 'beat', label: 'Beat & Cắt' },
+                { id: 'tone', label: 'Âm sắc & Lọc' },
+                { id: 'fx', label: beat ? 'Hiệu ứng & Beat •' : 'Hiệu ứng & Beat' },
               ] as { id: SheetSection; label: string }[]
             ).map((tab) => {
               const active = section === tab.id;
@@ -109,164 +150,122 @@ export function StudioBottomSheet({
             contentContainerStyle={styles.scrollContent}
             keyboardShouldPersistTaps="handled"
           >
-            {section === 'eq' ? (
-              <View style={styles.groupCard}>
-                <StudioSlider
-                  label="Khử ồn nền (Denoise)"
-                  hint="Giảm tiếng quạt, điều hòa, xì phòng ngủ"
-                  value={params.denoise}
-                  min={0}
-                  max={100}
-                  step={5}
-                  unit="%"
-                  onChange={(v) => onUpdateParam('denoise', v)}
-                  onChangeComplete={onCommitHistory}
-                />
-                <View style={styles.divider} />
-                <StudioSlider
-                  label="Khử vang sâu (De-reverb)"
-                  hint="Giảm âm dội phòng kín & đuôi vang giữa câu"
-                  value={params.dereverb}
-                  min={0}
-                  max={100}
-                  step={5}
-                  unit="%"
-                  onChange={(v) => onUpdateParam('dereverb', v)}
-                  onChangeComplete={onCommitHistory}
-                />
-                <View style={styles.divider} />
-                <StudioSlider
-                  label="Độ ấm (160 Hz)"
-                  value={params.warmth}
-                  min={-100}
-                  max={100}
-                  step={5}
-                  formatValue={(v) => formatDbFrom100(v, 6.5)}
-                  onChange={(v) => onUpdateParam('warmth', v)}
-                  onChangeComplete={onCommitHistory}
-                />
-                <View style={styles.divider} />
-                <StudioSlider
-                  label="Độ sáng / Air (3.6 kHz)"
-                  value={params.brightness}
-                  min={-100}
-                  max={100}
-                  step={5}
-                  formatValue={(v) => formatDbFrom100(v, 5.5)}
-                  onChange={(v) => onUpdateParam('brightness', v)}
-                  onChangeComplete={onCommitHistory}
-                />
-
-                <View style={styles.switchRow}>
-                  <View style={styles.switchMeta}>
-                    <Text style={styles.switchLabel}>De-esser (giảm chói s/x)</Text>
-                    <Text style={styles.switchHint}>Làm mượt âm cao 6.8 kHz</Text>
-                  </View>
-                  <Switch
-                    value={params.deess}
-                    onValueChange={(v) => onUpdateParam('deess', v, true)}
-                    trackColor={{ false: '#3A3A3C', true: COLORS.accentFill }}
-                    thumbColor="#FFFFFF"
-                  />
-                </View>
-
-                <View style={styles.switchRow}>
-                  <View style={styles.switchMeta}>
-                    <Text style={styles.switchLabel}>De-clip / De-click</Text>
-                    <Text style={styles.switchHint}>Phục hồi tiếng rè, vỡ mic khi hát cao</Text>
-                  </View>
-                  <Switch
-                    value={params.declip}
-                    onValueChange={(v) => onUpdateParam('declip', v, true)}
-                    trackColor={{ false: '#3A3A3C', true: COLORS.accentFill }}
-                    thumbColor="#FFFFFF"
-                  />
-                </View>
-
-                {!beat ? (
-                  <View style={[styles.switchRow, { borderBottomWidth: 0 }]}>
-                    <View style={styles.switchMeta}>
-                      <Text style={styles.switchLabel}>Tách giọng chung loa</Text>
-                      <Text style={styles.switchHint}>
-                        {aiCapabilities?.vocalSeparation === 'demucs'
-                          ? 'Dùng AI Demucs tách giọng trước khi chỉnh'
-                          : 'Dùng Smart DSP tách giọng giữa & nhạc nền'}
-                      </Text>
-                    </View>
-                    <Switch
-                      value={params.isolateVocal}
-                      onValueChange={(v) => onUpdateParam('isolateVocal', v, true)}
-                      trackColor={{ false: '#3A3A3C', true: COLORS.accentFill }}
-                      thumbColor="#FFFFFF"
-                    />
-                  </View>
-                ) : null}
-              </View>
-            ) : null}
-
-            {section === 'space' ? (
-              <View style={styles.groupCard}>
-                <StudioSlider
-                  label="Studio Reverb"
-                  hint="Độ vang phòng thu tự nhiên"
-                  value={params.reverb}
-                  min={0}
-                  max={100}
-                  step={2}
-                  unit="%"
-                  onChange={(v) => onUpdateParam('reverb', v)}
-                  onChangeComplete={onCommitHistory}
-                />
-                <View style={styles.divider} />
-                <StudioSlider
-                  label="Echo / Delay"
-                  hint="Độ vọng nhịp 260 ms / 520 ms"
-                  value={params.echo}
-                  min={0}
-                  max={100}
-                  step={2}
-                  unit="%"
-                  onChange={(v) => onUpdateParam('echo', v)}
-                  onChangeComplete={onCommitHistory}
-                />
-                <View style={styles.divider} />
-                <StudioSlider
-                  label="Compressor (Đều giọng)"
-                  hint="Giữ câu nhỏ rõ, câu cao không vỡ"
-                  value={params.compression}
-                  min={0}
-                  max={100}
-                  step={5}
-                  unit="%"
-                  onChange={(v) => onUpdateParam('compression', v)}
-                  onChangeComplete={onCommitHistory}
-                />
-
-                <View style={[styles.switchRow, { borderBottomWidth: 0 }]}>
-                  <View style={styles.switchMeta}>
-                    <Text style={styles.switchLabel}>Chuẩn âm lượng -14 LUFS</Text>
-                    <Text style={styles.switchHint}>
-                      Tối ưu đăng TikTok, Reels, YouTube
-                    </Text>
-                  </View>
-                  <Switch
-                    value={params.loudnorm}
-                    onValueChange={(v) => onUpdateParam('loudnorm', v, true)}
-                    trackColor={{ false: '#3A3A3C', true: COLORS.accentFill }}
-                    thumbColor="#FFFFFF"
-                  />
-                </View>
-              </View>
-            ) : null}
-
-            {section === 'beat' ? (
+            {section === 'tone' ? (
               <View>
+                <View style={styles.groupCard}>
+                  <StudioSlider
+                    label="Khử ồn nền (Denoise)"
+                    value={params.denoise}
+                    min={0}
+                    max={100}
+                    step={5}
+                    unit="%"
+                    onChange={(v) => onUpdateParam('denoise', v)}
+                    onChangeComplete={onCommitHistory}
+                  />
+                  <View style={styles.divider} />
+                  <StudioSlider
+                    label="Khử vang sâu (De-reverb)"
+                    value={params.dereverb}
+                    min={0}
+                    max={100}
+                    step={5}
+                    unit="%"
+                    onChange={(v) => onUpdateParam('dereverb', v)}
+                    onChangeComplete={onCommitHistory}
+                  />
+                  <View style={styles.divider} />
+                  <StudioSlider
+                    label="Độ ấm (160 Hz)"
+                    value={params.warmth}
+                    min={-100}
+                    max={100}
+                    step={5}
+                    formatValue={(v) => formatDbFrom100(v, 6.5)}
+                    onChange={(v) => onUpdateParam('warmth', v)}
+                    onChangeComplete={onCommitHistory}
+                  />
+                  <View style={styles.divider} />
+                  <StudioSlider
+                    label="Độ sáng / Air (3.6 kHz)"
+                    value={params.brightness}
+                    min={-100}
+                    max={100}
+                    step={5}
+                    formatValue={(v) => formatDbFrom100(v, 5.5)}
+                    onChange={(v) => onUpdateParam('brightness', v)}
+                    onChangeComplete={onCommitHistory}
+                  />
+                </View>
+
+                <Text style={styles.subLabel}>CÔNG TẮC NHANH</Text>
+                <View style={styles.toggleGrid}>
+                  <TogglePill
+                    label="Giảm xì s/x"
+                    icon="sparkles-outline"
+                    active={params.deess}
+                    onPress={() => onUpdateParam('deess', !params.deess, true)}
+                  />
+                  <TogglePill
+                    label="Chống vỡ mic"
+                    icon="shield-checkmark-outline"
+                    active={params.declip}
+                    onPress={() => onUpdateParam('declip', !params.declip, true)}
+                  />
+                  <TogglePill
+                    label="Chuẩn -14 LUFS"
+                    icon="volume-high-outline"
+                    active={params.loudnorm}
+                    onPress={() => onUpdateParam('loudnorm', !params.loudnorm, true)}
+                  />
+                  {!beat ? (
+                    <TogglePill
+                      label={
+                        aiCapabilities?.vocalSeparation === 'demucs'
+                          ? 'Tách AI Demucs'
+                          : 'Tách giọng loa'
+                      }
+                      icon="git-branch-outline"
+                      active={params.isolateVocal}
+                      onPress={() => onUpdateParam('isolateVocal', !params.isolateVocal, true)}
+                    />
+                  ) : null}
+                </View>
+              </View>
+            ) : (
+              <View>
+                <View style={[styles.groupCard, { marginBottom: 14 }]}>
+                  <StudioSlider
+                    label="Echo / Delay"
+                    hint="Độ vọng nhịp 260 ms / 520 ms"
+                    value={params.echo}
+                    min={0}
+                    max={100}
+                    step={2}
+                    unit="%"
+                    onChange={(v) => onUpdateParam('echo', v)}
+                    onChangeComplete={onCommitHistory}
+                  />
+                  <View style={styles.divider} />
+                  <StudioSlider
+                    label="Compressor (Đều giọng)"
+                    hint="Giữ câu nhỏ rõ, câu cao không vỡ"
+                    value={params.compression}
+                    min={0}
+                    max={100}
+                    step={5}
+                    unit="%"
+                    onChange={(v) => onUpdateParam('compression', v)}
+                    onChangeComplete={onCommitHistory}
+                  />
+                </View>
+
                 <MediaPickerCard
                   title="Beat Karaoke (tuỳ chọn)"
-                  subtitle="Dùng khi thu riêng giọng với tai nghe."
+                  subtitle="Nhận mọi định dạng nhạc: MP3, FLAC, OGG, M4A, WAV, WMA..."
                   media={beat}
                   acceptMode="audio-only"
-                  onSelect={(m) => onSelectBeat(m)}
+                  onSelect={onSelectBeat}
                   onClear={() => onSelectBeat(null)}
                 />
 
@@ -274,7 +273,6 @@ export function StudioBottomSheet({
                   <View style={[styles.groupCard, { marginBottom: 14 }]}>
                     <StudioSlider
                       label="Căn trễ giọng (Sync)"
-                      hint="Chỉnh độ trễ giữa giọng hát và beat"
                       value={params.syncMs}
                       min={-1500}
                       max={1500}
@@ -312,7 +310,7 @@ export function StudioBottomSheet({
                       />
                     </View>
                     <View style={styles.trimCol}>
-                      <Text style={styles.trimLabel}>Kết thúc (0 = hết bài)</Text>
+                      <Text style={styles.trimLabel}>Kết thúc (0 = hết)</Text>
                       <TextInput
                         value={trimEndText}
                         onChangeText={onTrimEndChange}
@@ -325,8 +323,54 @@ export function StudioBottomSheet({
                   </View>
                 </View>
               </View>
-            ) : null}
+            )}
           </ScrollView>
+
+          {/* Sticky Footer: Reset | Audition live right inside sheet | Done */}
+          <View style={styles.footerBar}>
+            <Pressable
+              onPress={onResetPreset}
+              accessibilityLabel="Đặt lại theo preset"
+              style={({ pressed }) => [styles.footerSecondary, pressed && { opacity: 0.78 }]}
+            >
+              <Ionicons name="refresh-outline" size={18} color={COLORS.label} />
+              <Text style={styles.footerSecondaryText}>Đặt lại</Text>
+            </Pressable>
+
+            <Pressable
+              onPress={onSmartPlay}
+              disabled={!hasMedia || previewLoading}
+              style={({ pressed }) => [
+                styles.footerPrimary,
+                (!hasMedia || previewLoading) && { opacity: 0.5 },
+                pressed && { opacity: 0.85 },
+              ]}
+            >
+              {previewLoading ? (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              ) : (
+                <Ionicons
+                  name={isPlaying && !previewDirty ? 'pause' : 'play'}
+                  size={18}
+                  color="#FFFFFF"
+                />
+              )}
+              <Text style={styles.footerPrimaryText}>
+                {previewLoading
+                  ? 'Đang tạo...'
+                  : isPlaying && !previewDirty
+                    ? 'Tạm dừng'
+                    : 'Nghe thử'}
+              </Text>
+            </Pressable>
+
+            <Pressable
+              onPress={onClose}
+              style={({ pressed }) => [styles.footerDone, pressed && { opacity: 0.78 }]}
+            >
+              <Text style={styles.footerDoneText}>Xong</Text>
+            </Pressable>
+          </View>
         </GlassSurface>
       </View>
     </Modal>
@@ -343,19 +387,19 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   sheet: {
-    maxHeight: '82%',
+    maxHeight: '84%',
     borderTopLeftRadius: RADIUS.sheet,
     borderTopRightRadius: RADIUS.sheet,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderColor: COLORS.hairlineStrong,
     paddingHorizontal: 16,
-    paddingBottom: 24,
+    paddingBottom: 20,
     ...SQUIRCLE,
   },
   grabberWrap: {
     alignItems: 'center',
     paddingTop: 10,
-    paddingBottom: 6,
+    paddingBottom: 4,
   },
   grabber: {
     width: 38,
@@ -367,7 +411,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 12,
+    marginBottom: 10,
   },
   title: {
     ...TYPE.headline,
@@ -387,7 +431,7 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: COLORS.hairline,
     padding: 3,
-    gap: 6,
+    gap: 8,
     marginBottom: 14,
     ...SQUIRCLE,
   },
@@ -403,7 +447,7 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.surfaceElevated,
   },
   segText: {
-    ...TYPE.footnote,
+    ...TYPE.subheadline,
     color: COLORS.labelSecondary,
     fontWeight: '600',
   },
@@ -414,7 +458,7 @@ const styles = StyleSheet.create({
     flexGrow: 0,
   },
   scrollContent: {
-    paddingBottom: 16,
+    paddingBottom: 14,
   },
   groupCard: {
     backgroundColor: COLORS.surface,
@@ -427,31 +471,48 @@ const styles = StyleSheet.create({
   divider: {
     height: StyleSheet.hairlineWidth,
     backgroundColor: COLORS.hairline,
-    marginVertical: 8,
+    marginVertical: 6,
   },
-  switchRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    minHeight: 54,
-    paddingVertical: 10,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderColor: COLORS.hairline,
-    gap: 12,
-  },
-  switchMeta: {
-    flex: 1,
-  },
-  switchLabel: {
-    ...TYPE.subheadline,
-    color: COLORS.label,
-    fontWeight: '500',
-  },
-  switchHint: {
+  subLabel: {
     ...TYPE.caption,
     color: COLORS.labelTertiary,
-    marginTop: 2,
+    fontWeight: '600',
+    letterSpacing: 0.6,
+    marginTop: 14,
+    marginBottom: 8,
+    marginLeft: 2,
+  },
+  toggleGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: TOUCH.gap,
+  },
+  togglePill: {
+    flexGrow: 1,
+    flexBasis: '46%',
+    minHeight: TOUCH.minSize,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    borderRadius: RADIUS.control,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.hairline,
+    ...SQUIRCLE,
+  },
+  togglePillActive: {
+    backgroundColor: COLORS.accentSoft,
+    borderColor: COLORS.accentBorder,
+  },
+  togglePillText: {
+    ...TYPE.subheadline,
+    color: COLORS.labelSecondary,
+    fontWeight: '600',
+  },
+  togglePillTextActive: {
+    color: COLORS.label,
   },
   trimHeading: {
     ...TYPE.subheadline,
@@ -482,5 +543,63 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     color: COLORS.label,
     ...SQUIRCLE,
+  },
+  footerBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: TOUCH.gap,
+    paddingTop: 12,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: COLORS.hairline,
+  },
+  footerSecondary: {
+    minHeight: TOUCH.minSize,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    borderRadius: RADIUS.control,
+    backgroundColor: COLORS.surfaceElevated,
+    ...SQUIRCLE,
+  },
+  footerSecondaryText: {
+    ...TYPE.subheadline,
+    color: COLORS.label,
+    fontWeight: '600',
+  },
+  footerPrimary: {
+    flex: 1,
+    minHeight: TOUCH.minSize,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingHorizontal: 14,
+    borderRadius: RADIUS.control,
+    backgroundColor: COLORS.accentFill,
+    ...SQUIRCLE,
+  },
+  footerPrimaryText: {
+    ...TYPE.subheadline,
+    color: '#FFFFFF',
+    fontWeight: '600',
+  },
+  footerDone: {
+    minHeight: TOUCH.minSize,
+    minWidth: 68,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+    borderRadius: RADIUS.control,
+    backgroundColor: COLORS.surface,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.hairlineStrong,
+    ...SQUIRCLE,
+  },
+  footerDoneText: {
+    ...TYPE.subheadline,
+    color: COLORS.accent,
+    fontWeight: '700',
   },
 });

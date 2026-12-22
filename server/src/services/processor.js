@@ -405,8 +405,6 @@ async function renderFull({
     throw new Error('File không có kênh âm thanh để xử lý.');
   }
 
-  const waveform = await extractWaveformPeaks(inputPath, 72);
-
   const params = normalizeParams(rawParams);
   const canOutputVideo = probe.hasVideo && outputFormat === 'mp4';
   const finalFormat = canOutputVideo
@@ -416,6 +414,9 @@ async function renderFull({
       : 'mp3';
 
   const hasTrim = params.trimStart > 0 || (params.trimEnd > 0 && params.trimEnd < (probe.duration || Infinity));
+  // Chỉ stream-copy khi codec gốc tương thích chuẩn MP4 (h264/hevc/mpeg4); các codec khác (vp8/vp9/wmv3/mpeg2/mjpeg...) tự transcode libx264
+  const mp4CopySafeCodecs = ['h264', 'hevc', 'mpeg4'];
+  const canCopyVideo = canOutputVideo && !hasTrim && mp4CopySafeCodecs.includes((probe.videoCodec || '').toLowerCase());
   const trimStart = params.trimStart;
   const trimDuration = params.trimEnd > params.trimStart
     ? params.trimEnd - params.trimStart
@@ -486,7 +487,7 @@ async function renderFull({
         args.push('-i', inputPath, '-i', tempAudioOut, '-map', '0:v:0', '-map', '1:a:0');
       }
 
-      if (hasTrim) {
+      if (!canCopyVideo) {
         args.push('-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p');
       } else {
         args.push('-c:v', 'copy');

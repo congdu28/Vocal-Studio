@@ -23,11 +23,13 @@ interface WaveformViewProps {
   /** Vị trí bắt đầu đoạn preview 15s (giây) */
   previewStartSec: number;
   hasPreview: boolean;
+  previewDirty: boolean;
   previewMode: 'before' | 'after';
   isPlaying: boolean;
   onSwitchPreviewMode: (mode: 'before' | 'after') => void;
   onScrubRatio: (ratio: number) => void;
   onPickMedia: () => void;
+  onPickVideo: () => void;
   onGoRecord: () => void;
   onClearMedia: () => void;
 }
@@ -56,11 +58,13 @@ export function WaveformView({
   currentTimeSec,
   previewStartSec,
   hasPreview,
+  previewDirty,
   previewMode,
   isPlaying,
   onSwitchPreviewMode,
   onScrubRatio,
   onPickMedia,
+  onPickVideo,
   onGoRecord,
   onClearMedia,
 }: WaveformViewProps) {
@@ -124,7 +128,7 @@ export function WaveformView({
         <View style={styles.emptyOverlay}>
           <Text style={styles.emptyTitle}>Sẵn sàng tối ưu giọng hát</Text>
           <Text style={styles.emptySub}>
-            Chọn video quay hát, file ghi âm hoặc thu âm trực tiếp
+            Nhận mọi định dạng nhạc & video (MP4, MKV, MOV, AVI, MP3, FLAC, OGG, M4A, WAV...)
           </Text>
 
           <View style={styles.emptyActions}>
@@ -136,7 +140,18 @@ export function WaveformView({
               ]}
             >
               <Ionicons name="folder-open-outline" size={20} color="#FFFFFF" />
-              <Text style={styles.emptyPrimaryText}>Chọn Video / Ghi âm</Text>
+              <Text style={styles.emptyPrimaryText}>Chọn mọi file</Text>
+            </Pressable>
+
+            <Pressable
+              onPress={onPickVideo}
+              style={({ pressed }) => [
+                styles.emptySecondaryBtn,
+                pressed && { opacity: 0.85 },
+              ]}
+            >
+              <Ionicons name="images-outline" size={20} color={COLORS.label} />
+              <Text style={styles.emptySecondaryText}>Thư viện</Text>
             </Pressable>
 
             <Pressable
@@ -146,7 +161,7 @@ export function WaveformView({
                 pressed && { opacity: 0.85 },
               ]}
             >
-              <Ionicons name="mic-outline" size={20} color={COLORS.label} />
+              <Ionicons name="mic-outline" size={20} color={COLORS.recordRed} />
               <Text style={styles.emptySecondaryText}>Thu Âm</Text>
             </Pressable>
           </View>
@@ -168,6 +183,11 @@ export function WaveformView({
           <Text style={styles.fileName} numberOfLines={1}>
             {media.name}
           </Text>
+          {hasPreview && previewDirty ? (
+            <View style={styles.dirtyPill}>
+              <Text style={styles.dirtyText}>Đã đổi</Text>
+            </View>
+          ) : null}
         </View>
 
         <Pressable
@@ -396,7 +416,20 @@ const styles = StyleSheet.create({
     ...TYPE.subheadline,
     color: COLORS.label,
     fontWeight: '600',
-    flex: 1,
+    flexShrink: 1,
+  },
+  dirtyPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 6,
+    backgroundColor: COLORS.accentSoft,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.accentBorder,
+    ...SQUIRCLE,
+  },
+  dirtyText: {
+    ...TYPE.micro,
+    color: COLORS.accent,
   },
   iconBtn44: {
     width: TOUCH.minSize,
