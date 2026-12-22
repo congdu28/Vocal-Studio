@@ -6,6 +6,7 @@ import {
   HealthResponse,
   OutputFormat,
   PreviewResponse,
+  ProbeResponse,
   RenderResponse,
   SelectedMedia,
   SeparateResponse,
@@ -96,6 +97,21 @@ export async function checkHealth(baseUrl: string): Promise<HealthResponse> {
   } finally {
     clearTimeout(timeout);
   }
+}
+
+export async function requestProbe(options: {
+  serverUrl: string;
+  media: SelectedMedia;
+}): Promise<ProbeResponse> {
+  const clean = options.serverUrl.trim().replace(/\/+$/, '');
+  const formData = new FormData();
+  await appendMediaToFormData(formData, 'media', options.media);
+
+  const res = await fetch(`${clean}/api/probe`, {
+    method: 'POST',
+    body: formData,
+  });
+  return await parseJsonOrThrow(res);
 }
 
 export async function requestSeparate(options: {

@@ -127,13 +127,12 @@ jobs:
             3. Chạy `npm start` trên máy tính (cùng Wi-Fi), nhập địa chỉ IP hiển thị trên terminal vào app để bắt đầu xử lý âm thanh/video bằng FFmpeg.
 
             ### Tính năng nổi bật
-            - **Thu âm trực tiếp trong app** (kèm phát Beat hát theo & đếm ngược 3s)
-            - **Tách giọng / Beat AI** (tự dùng Demucs nếu server có cài, fallback Smart Studio DSP)
-            - **Khử vang phòng sâu (Deep De-reverb)**, **Deep Denoise** & **De-clip / De-click**
+            - **Giao diện chuẩn Apple HIG** (Dark Mode dịu mắt, kính mờ translucent/blur cho toolbar & tab bar, continuous corners, font SF Pro / SF Mono cố định số)
+            - **Hero Waveform thực tế** trích xuất trực tiếp từ file video/audio + kéo scrub chọn đoạn nghe thử & nút so sánh **Gốc / Studio**
+            - **Progressive Disclosure** với **Undo / Redo**, thanh chỉnh chính (**Volume**, **Pitch/Tone `rubberband`**, **Reverb**) & Bottom Sheet chuyên sâu (**EQ & Sạch**, **Không gian**, **Beat & Cắt**)
+            - **Thu âm trực tiếp trong app** (kèm phát Beat & đếm ngược 3s)
+            - **Tách giọng / Beat AI** (tự dùng Demucs nếu có, fallback Smart Studio DSP)
             - **Cập nhật APK trực tiếp ngay trong app** từ GitHub Releases
-            - Sửa Video quay hát (giữ nguyên độ nét) & Ghép Giọng + Beat kèm căn độ trễ (`Sync ms`)
-            - 5 Preset phòng thu: Ballad Ấm Áp, Bolero Ngọt Ngào, Acoustic Mộc, Pop/R&B, Sân Khấu Live
-            - Nghe thử 15 giây so sánh **Trước / Sau**, chuẩn hóa `-14 LUFS`
           files: ${{ steps.apk.outputs.apk_name }}
           draft: false
           prerelease: false

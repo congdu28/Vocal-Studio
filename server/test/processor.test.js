@@ -90,8 +90,19 @@ async function runTests() {
     assert(health.aiCapabilities && health.aiCapabilities.vocalSeparation, 'aiCapabilities required');
     console.log('   OK:', health);
 
-    // Test 2: /api/preview with deep dereverb + declip + high denoise
-    console.log('3. Testing POST /api/preview (dereverb=70, declip=true, denoise=65)...');
+    // Test 1b: /api/probe + waveform peaks
+    console.log('2b. Testing POST /api/probe (72-bar waveform)...');
+    const probeForm = new FormData();
+    probeForm.append('media', new Blob([fs.readFileSync(vocalWav)], { type: 'audio/wav' }), 'vocal.wav');
+    const probeRes = await fetch(`${baseUrl}/api/probe`, { method: 'POST', body: probeForm });
+    assert.strictEqual(probeRes.status, 200);
+    const probeJson = await probeRes.json();
+    assert(Array.isArray(probeJson.waveform) && probeJson.waveform.length === 72, 'waveform must have 72 bars');
+    assert(probeJson.waveform.every((v) => v >= 0 && v <= 1), 'waveform peaks must be in [0, 1]');
+    console.log(`   OK: waveform=${probeJson.waveform.length} bars, duration=${probeJson.probe.duration}s`);
+
+    // Test 2: /api/preview with deep dereverb + declip + high denoise + pitchSemitones=2
+    console.log('3. Testing POST /api/preview (dereverb=70, declip=true, denoise=65, pitchSemitones=2)...');
     const previewForm = new FormData();
     previewForm.append('media', new Blob([fs.readFileSync(vocalWav)], { type: 'audio/wav' }), 'vocal.wav');
     previewForm.append(
@@ -101,6 +112,7 @@ async function runTests() {
         denoise: 65,
         dereverb: 70,
         declip: true,
+        pitchSemitones: 2,
         warmth: 35,
         brightness: 15,
         deess: true,
@@ -116,6 +128,7 @@ async function runTests() {
     const prevRes = await fetch(`${baseUrl}/api/preview`, { method: 'POST', body: previewForm });
     const prevJson = await prevRes.json();
     assert.strictEqual(prevRes.status, 200, `preview failed: ${JSON.stringify(prevJson)}`);
+    assert(Array.isArray(prevJson.waveform) && prevJson.waveform.length === 72, 'preview waveform required');
     const beforeBin = await fetch(`${baseUrl}${prevJson.beforeUrl}`);
     const afterBin = await fetch(`${baseUrl}${prevJson.afterUrl}`);
     assert(Buffer.from(await beforeBin.arrayBuffer()).length > 5000);

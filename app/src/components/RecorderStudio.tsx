@@ -1,12 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import {
-  Platform,
-  Pressable,
-  StyleSheet,
-  Switch,
-  Text,
-  View,
-} from 'react-native';
+import { Platform, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import {
   RecordingPresets,
@@ -17,7 +10,7 @@ import {
   useAudioRecorder,
   useAudioRecorderState,
 } from 'expo-audio';
-import { COLORS } from '../constants/theme';
+import { COLORS, RADIUS, SQUIRCLE, TOUCH, TYPE } from '../constants/theme';
 import { SelectedMedia } from '../types/studio';
 import { formatSeconds } from '../utils/format';
 import { MediaPickerCard } from './MediaPickerCard';
@@ -77,7 +70,7 @@ export function RecorderStudio({
           beatPlayer.seekTo(0);
           beatPlayer.play();
         } catch {
-          // ignore if beat failed to start
+          // ignore
         }
       }
       recorder.record();
@@ -90,13 +83,11 @@ export function RecorderStudio({
     setErrorMsg(null);
     const perm = await requestRecordingPermissionsAsync();
     if (!perm.granted) {
-      setErrorMsg('Vui lòng cấp quyền Micro để thu âm trực tiếp trong ứng dụng.');
+      setErrorMsg('Vui lòng cấp quyền Micro để thu âm trực tiếp.');
       return;
     }
 
-    if (previewStatus.playing) {
-      previewPlayer.pause();
-    }
+    if (previewStatus.playing) previewPlayer.pause();
 
     if (!useCountdown) {
       await beginActualRecording();
@@ -150,9 +141,7 @@ export function RecorderStudio({
       previewPlayer.pause();
     } else {
       const dur = previewStatus.duration || recordedDurationSec || 1;
-      if (previewStatus.currentTime >= dur - 0.25) {
-        previewPlayer.seekTo(0);
-      }
+      if (previewStatus.currentTime >= dur - 0.25) previewPlayer.seekTo(0);
       previewPlayer.play();
     }
   };
@@ -162,14 +151,16 @@ export function RecorderStudio({
     if (previewStatus.playing) previewPlayer.pause();
     const ext = Platform.OS === 'web' ? 'webm' : 'm4a';
     const mimeType = Platform.OS === 'web' ? 'audio/webm' : 'audio/mp4';
-    const vocalMedia: SelectedMedia = {
-      uri: recordedUri,
-      name: `thu_am_vocal_${Date.now()}.${ext}`,
-      mimeType,
-      isVideo: false,
-      durationSec: recordedDurationSec > 0 ? recordedDurationSec : undefined,
-    };
-    onSendToStudio(vocalMedia, beat);
+    onSendToStudio(
+      {
+        uri: recordedUri,
+        name: `thu_am_vocal_${Date.now()}.${ext}`,
+        mimeType,
+        isVideo: false,
+        durationSec: recordedDurationSec > 0 ? recordedDurationSec : undefined,
+      },
+      beat
+    );
   };
 
   const isRecording = recorderState.isRecording;
@@ -182,89 +173,74 @@ export function RecorderStudio({
 
   return (
     <View style={styles.container}>
-      <View style={styles.tipBanner}>
-        <Ionicons name="headset" size={18} color={COLORS.cyan} />
-        <Text style={styles.tipText}>
-          Mẹo phòng thu: Đeo tai nghe có dây khi bật Beat để mic chỉ thu riêng giọng hát sạch sẽ!
+      <Text style={styles.pageTitle}>Thu Âm Studio</Text>
+      <Text style={styles.pageSub}>
+        Đeo tai nghe khi bật Beat để mic chỉ thu riêng giọng hát sạch sẽ.
+      </Text>
+
+      <View style={styles.studioStage}>
+        <Text
+          style={[
+            styles.timerMono,
+            isRecording && { color: COLORS.recordRed },
+          ]}
+        >
+          {countdown !== null ? `0:0${countdown}` : formatSeconds(elapsedSec)}
         </Text>
-      </View>
 
-      <MediaPickerCard
-        title="Chọn Beat Karaoke (tuỳ chọn)"
-        subtitle="Khi bấm Thu âm, beat sẽ tự động phát để bạn hát theo đúng nhịp."
-        media={beat}
-        acceptMode="audio-only"
-        accentColor={COLORS.cyan}
-        onSelect={(m) => handleSetBeat(m)}
-        onClear={() => handleSetBeat(null)}
-      />
+        <Text style={styles.stageCaption}>
+          {countdown !== null
+            ? 'Chuẩn bị vào nhịp...'
+            : isRecording
+              ? 'Đang thu âm'
+              : recordedUri
+                ? 'Đã thu xong bản nháp'
+                : 'Chạm nút đỏ để bắt đầu thu'}
+        </Text>
 
-      <View style={styles.studioBox}>
-        <View style={styles.switchRow}>
-          <Text style={styles.switchLabel}>Đếm ngược 3 giây trước khi thu</Text>
+        <Pressable
+          onPress={isRecording || countdown !== null ? handleStopPress : handleStartPress}
+          accessibilityLabel={isRecording ? 'Dừng thu âm' : 'Bắt đầu thu âm'}
+          style={({ pressed }) => [
+            styles.recordOuter,
+            (isRecording || countdown !== null) && styles.recordOuterActive,
+            pressed && { transform: [{ scale: 0.96 }] },
+          ]}
+        >
+          <View
+            style={[
+              styles.recordInner,
+              (isRecording || countdown !== null) && styles.recordInnerStop,
+            ]}
+          >
+            <Ionicons
+              name={isRecording || countdown !== null ? 'stop' : 'mic-outline'}
+              size={34}
+              color="#FFFFFF"
+            />
+          </View>
+        </Pressable>
+
+        <View style={styles.optionRow}>
+          <Text style={styles.optionLabel}>Đếm ngược 3 giây</Text>
           <Switch
             value={useCountdown}
             onValueChange={setUseCountdown}
             disabled={isRecording || countdown !== null}
-            trackColor={{ false: '#2A334E', true: COLORS.primary }}
+            trackColor={{ false: '#3A3A3C', true: COLORS.accentFill }}
             thumbColor="#FFFFFF"
           />
         </View>
 
-        <View style={styles.micStage}>
-          <Text
-            style={[
-              styles.timerText,
-              isRecording && { color: '#FB7185' },
-              countdown !== null && { color: COLORS.warning },
-            ]}
-          >
-            {countdown !== null ? `Bắt đầu sau ${countdown}...` : formatSeconds(elapsedSec)}
-          </Text>
-
-          <Text style={styles.stageHint}>
-            {isRecording
-              ? 'Đang thu âm giọng hát... Bấm dừng khi hát xong.'
-              : countdown !== null
-                ? 'Hít thở sâu chuẩn bị vào nhịp!'
-                : recordedUri
-                  ? 'Nghe lại bản thu hoặc bấm "Chỉnh Studio ngay".'
-                  : 'Nhấn nút micro bên dưới để bắt đầu thu.'}
-          </Text>
-
-          <Pressable
-            onPress={isRecording || countdown !== null ? handleStopPress : handleStartPress}
-            style={({ pressed }) => [
-              styles.recordCircle,
-              (isRecording || countdown !== null) && styles.recordCircleActive,
-              pressed && { transform: [{ scale: 0.96 }] },
-            ]}
-          >
-            <View
-              style={[
-                styles.recordInner,
-                (isRecording || countdown !== null) && styles.recordInnerStop,
-              ]}
-            >
-              <Ionicons
-                name={isRecording || countdown !== null ? 'stop' : 'mic'}
-                size={36}
-                color="#FFFFFF"
-              />
-            </View>
-          </Pressable>
-        </View>
-
         {errorMsg ? (
           <View style={styles.errBox}>
-            <Ionicons name="alert-circle" size={16} color={COLORS.danger} />
+            <Ionicons name="alert-circle-outline" size={18} color={COLORS.dangerText} />
             <Text style={styles.errText}>{errorMsg}</Text>
           </View>
         ) : null}
 
         {recordedUri && !isRecording ? (
           <View style={styles.reviewBox}>
-            <Text style={styles.reviewTitle}>Bản thu vừa xong</Text>
             <View style={styles.previewRow}>
               <Pressable onPress={handleTogglePreview} style={styles.playBtn}>
                 <Ionicons
@@ -293,203 +269,199 @@ export function RecorderStudio({
                 }}
                 style={styles.retryBtn}
               >
-                <Ionicons name="refresh" size={16} color={COLORS.text} />
-                <Text style={styles.retryBtnText}>Thu lại</Text>
+                <Ionicons name="refresh-outline" size={18} color={COLORS.label} />
+                <Text style={styles.retryText}>Thu lại</Text>
               </Pressable>
 
               <Pressable onPress={handleUseRecording} style={styles.sendBtn}>
-                <Ionicons name="sparkles" size={17} color="#FFFFFF" />
-                <Text style={styles.sendBtnText}>
-                  {beat ? 'Chỉnh Studio + Ghép Beat →' : 'Chỉnh Studio ngay →'}
-                </Text>
+                <Text style={styles.sendText}>Chỉnh Studio</Text>
+                <Ionicons name="arrow-forward" size={18} color="#FFFFFF" />
               </Pressable>
             </View>
           </View>
         ) : null}
       </View>
+
+      <MediaPickerCard
+        title="Beat Karaoke (tuỳ chọn)"
+        subtitle="Tự động phát nền khi bấm nút thu âm."
+        media={beat}
+        acceptMode="audio-only"
+        onSelect={handleSetBeat}
+        onClear={() => handleSetBeat(null)}
+      />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
+    paddingTop: 4,
+  },
+  pageTitle: {
+    ...TYPE.title2,
+    color: COLORS.label,
+    marginBottom: 4,
+  },
+  pageSub: {
+    ...TYPE.subheadline,
+    color: COLORS.labelSecondary,
     marginBottom: 16,
   },
-  tipBanner: {
-    flexDirection: 'row',
+  studioStage: {
+    backgroundColor: COLORS.surface,
+    borderRadius: RADIUS.card,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.hairline,
+    padding: 18,
+    marginBottom: 14,
     alignItems: 'center',
-    gap: 9,
-    backgroundColor: 'rgba(56, 189, 248, 0.1)',
-    borderWidth: 1,
-    borderColor: 'rgba(56, 189, 248, 0.3)',
-    borderRadius: 12,
-    padding: 11,
-    marginBottom: 12,
+    ...SQUIRCLE,
   },
-  tipText: {
-    flex: 1,
-    color: '#BAE6FD',
-    fontSize: 12.5,
-    lineHeight: 18,
+  timerMono: {
+    ...TYPE.mono,
+    fontSize: 42,
+    fontWeight: '700',
+    color: COLORS.label,
+    marginBottom: 4,
   },
-  studioBox: {
-    backgroundColor: COLORS.surfaceElevated,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    padding: 16,
+  stageCaption: {
+    ...TYPE.subheadline,
+    color: COLORS.labelSecondary,
+    marginBottom: 22,
   },
-  switchRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 12,
-    paddingBottom: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: COLORS.border,
-  },
-  switchLabel: {
-    color: COLORS.text,
-    fontSize: 13.5,
-    fontWeight: '600',
-  },
-  micStage: {
-    alignItems: 'center',
-    paddingVertical: 14,
-  },
-  timerText: {
-    color: COLORS.text,
-    fontSize: 34,
-    fontWeight: '800',
-    fontVariant: ['tabular-nums'],
-    marginBottom: 6,
-  },
-  stageHint: {
-    color: COLORS.textSecondary,
-    fontSize: 12.5,
-    textAlign: 'center',
-    marginBottom: 18,
-  },
-  recordCircle: {
-    width: 106,
-    height: 106,
-    borderRadius: 53,
-    backgroundColor: 'rgba(239, 68, 68, 0.18)',
+  recordOuter: {
+    width: 96,
+    height: 96,
+    borderRadius: 48,
     borderWidth: 2,
-    borderColor: 'rgba(239, 68, 68, 0.5)',
+    borderColor: 'rgba(255, 69, 58, 0.55)',
+    backgroundColor: COLORS.recordRedSoft,
     alignItems: 'center',
     justifyContent: 'center',
+    marginBottom: 20,
   },
-  recordCircleActive: {
-    backgroundColor: 'rgba(239, 68, 68, 0.32)',
-    borderColor: '#FB7185',
+  recordOuterActive: {
+    borderColor: COLORS.recordRed,
   },
   recordInner: {
-    width: 82,
-    height: 82,
-    borderRadius: 41,
-    backgroundColor: '#EF4444',
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    backgroundColor: COLORS.recordRed,
     alignItems: 'center',
     justifyContent: 'center',
   },
   recordInnerStop: {
-    borderRadius: 22,
-    backgroundColor: '#DC2626',
+    borderRadius: 16,
+  },
+  optionRow: {
+    width: '100%',
+    minHeight: TOUCH.minSize,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: COLORS.hairline,
+    paddingTop: 12,
+  },
+  optionLabel: {
+    ...TYPE.body,
+    color: COLORS.label,
   },
   errBox: {
+    width: '100%',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: 'rgba(239, 68, 68, 0.12)',
-    borderRadius: 10,
-    padding: 10,
-    marginTop: 8,
+    backgroundColor: COLORS.recordRedSoft,
+    padding: 12,
+    borderRadius: RADIUS.control,
+    marginTop: 12,
+    ...SQUIRCLE,
   },
   errText: {
+    ...TYPE.footnote,
+    color: '#FFB4AE',
     flex: 1,
-    color: '#FCA5A5',
-    fontSize: 12.5,
   },
   reviewBox: {
+    width: '100%',
     marginTop: 14,
     paddingTop: 14,
-    borderTopWidth: 1,
-    borderTopColor: COLORS.border,
-  },
-  reviewTitle: {
-    color: COLORS.text,
-    fontSize: 13.5,
-    fontWeight: '700',
-    marginBottom: 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: COLORS.hairline,
   },
   previewRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    marginBottom: 12,
+    marginBottom: 14,
   },
   playBtn: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    backgroundColor: COLORS.primary,
+    width: TOUCH.minSize,
+    height: TOUCH.minSize,
+    borderRadius: TOUCH.minSize / 2,
+    backgroundColor: COLORS.accentFill,
     alignItems: 'center',
     justifyContent: 'center',
   },
   barBg: {
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: COLORS.surfaceHover,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: '#3A3A3C',
     overflow: 'hidden',
-    marginBottom: 5,
+    marginBottom: 6,
   },
   barFill: {
     height: '100%',
-    borderRadius: 3,
-    backgroundColor: COLORS.primaryLight,
+    borderRadius: 2,
+    backgroundColor: COLORS.accent,
   },
   timeRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
   },
   timeSmall: {
-    color: COLORS.textMuted,
-    fontSize: 11,
+    ...TYPE.caption,
+    ...TYPE.mono,
+    color: COLORS.labelSecondary,
   },
   reviewActions: {
     flexDirection: 'row',
-    gap: 8,
+    gap: TOUCH.gap,
   },
   retryBtn: {
+    minHeight: TOUCH.minSize,
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 6,
-    paddingHorizontal: 14,
-    paddingVertical: 11,
-    borderRadius: 11,
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.borderStrong,
+    paddingHorizontal: 16,
+    borderRadius: RADIUS.control,
+    backgroundColor: COLORS.surfaceElevated,
+    ...SQUIRCLE,
   },
-  retryBtnText: {
-    color: COLORS.text,
-    fontSize: 13,
+  retryText: {
+    ...TYPE.subheadline,
+    color: COLORS.label,
     fontWeight: '600',
   },
   sendBtn: {
     flex: 1,
+    minHeight: TOUCH.minSize,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 7,
-    paddingVertical: 11,
-    paddingHorizontal: 14,
-    borderRadius: 11,
-    backgroundColor: COLORS.primary,
+    gap: 8,
+    paddingHorizontal: 16,
+    borderRadius: RADIUS.control,
+    backgroundColor: COLORS.accentFill,
+    ...SQUIRCLE,
   },
-  sendBtnText: {
+  sendText: {
+    ...TYPE.subheadline,
     color: '#FFFFFF',
-    fontSize: 13.5,
-    fontWeight: '800',
+    fontWeight: '600',
   },
 });

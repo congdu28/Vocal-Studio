@@ -10,7 +10,7 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { COLORS } from '../constants/theme';
+import { COLORS, RADIUS, SQUIRCLE, TOUCH, TYPE } from '../constants/theme';
 import { APP_VERSION } from '../constants/version';
 import { ReleaseInfo } from '../types/studio';
 import { formatBytes } from '../utils/format';
@@ -19,6 +19,7 @@ import {
   checkLatestRelease,
   downloadAndInstallApk,
 } from '../services/updater';
+import { GlassSurface } from './GlassSurface';
 
 interface UpdateModalProps {
   visible: boolean;
@@ -45,9 +46,7 @@ export function UpdateModal({
   }, [initialRelease]);
 
   useEffect(() => {
-    if (visible && !release) {
-      handleCheck();
-    }
+    if (visible && !release) void handleCheck();
     if (visible) {
       setErrorText(null);
       setStatusText(null);
@@ -85,7 +84,7 @@ export function UpdateModal({
       });
       setStatusText(
         outcome === 'installing'
-          ? 'Đã mở trình cài đặt Android! Nếu máy hỏi quyền, hãy bật "Cho phép cài từ nguồn này".'
+          ? 'Đã mở trình cài đặt Android.'
           : 'Đã mở trang GitHub Releases trên trình duyệt.'
       );
     } catch (err: any) {
@@ -100,14 +99,15 @@ export function UpdateModal({
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <View style={styles.backdrop}>
-        <View style={styles.sheet}>
+        <GlassSurface strong intensity={85} style={styles.sheet}>
           <View style={styles.header}>
-            <View style={styles.titleRow}>
-              <Ionicons name="cloud-download-outline" size={20} color={COLORS.cyan} />
-              <Text style={styles.title}>Cập nhật Vocal Studio</Text>
-            </View>
-            <Pressable onPress={onClose} disabled={downloading} hitSlop={8}>
-              <Ionicons name="close" size={22} color={COLORS.textSecondary} />
+            <Text style={styles.title}>Cập nhật ứng dụng</Text>
+            <Pressable
+              onPress={onClose}
+              disabled={downloading}
+              style={styles.closeBtn}
+            >
+              <Ionicons name="close" size={22} color={COLORS.labelSecondary} />
             </Pressable>
           </View>
 
@@ -116,40 +116,25 @@ export function UpdateModal({
               <Text style={styles.verLabel}>Đang cài</Text>
               <Text style={styles.verValue}>{APP_VERSION}</Text>
             </View>
-            <Ionicons name="arrow-forward" size={18} color={COLORS.textMuted} />
+            <Ionicons name="arrow-forward" size={18} color={COLORS.labelTertiary} />
             <View style={[styles.verBox, release?.hasUpdate && styles.verBoxNew]}>
               <Text style={styles.verLabel}>Mới nhất</Text>
-              <Text
-                style={[
-                  styles.verValue,
-                  release?.hasUpdate && { color: COLORS.success },
-                ]}
-              >
+              <Text style={[styles.verValue, release?.hasUpdate && { color: COLORS.accent }]}>
                 {checking ? '...' : release?.latestVersion || '—'}
               </Text>
             </View>
           </View>
 
-          {release?.hasUpdate ? (
-            <View style={styles.badgeNew}>
-              <Ionicons name="sparkles" size={14} color="#052E16" />
-              <Text style={styles.badgeNewText}>
-                Có bản cập nhật mới {release.latestVersion}!
-              </Text>
-            </View>
-          ) : null}
-
           {release?.body ? (
             <ScrollView style={styles.notesScroll} nestedScrollEnabled>
-              <Text style={styles.notesTitle}>Nội dung bản {release.latestVersion}:</Text>
               <Text style={styles.notesBody}>{release.body.trim()}</Text>
             </ScrollView>
           ) : null}
 
           {release?.apkName ? (
             <Text style={styles.apkMeta}>
-              Gói cài đặt: {release.apkName}
-              {release.apkSize > 0 ? ` • ${formatBytes(release.apkSize)}` : ''}
+              {release.apkName}
+              {release.apkSize > 0 ? ` · ${formatBytes(release.apkSize)}` : ''}
             </Text>
           ) : null}
 
@@ -159,68 +144,43 @@ export function UpdateModal({
                 <View style={[styles.progressBarFill, { width: `${pct}%` }]} />
               </View>
               <Text style={styles.progressText}>
-                Đang tải APK: {pct}% ({formatBytes(progress.bytesWritten)} /{' '}
-                {formatBytes(progress.totalBytes)})
+                {pct}% · {formatBytes(progress.bytesWritten)} / {formatBytes(progress.totalBytes)}
               </Text>
             </View>
           ) : null}
 
-          {statusText ? (
-            <View style={styles.infoBox}>
-              <Ionicons name="information-circle" size={17} color={COLORS.cyan} />
-              <Text style={styles.infoText}>{statusText}</Text>
-            </View>
-          ) : null}
-
-          {errorText ? (
-            <View style={styles.errBox}>
-              <Ionicons name="alert-circle" size={17} color={COLORS.danger} />
-              <Text style={styles.errText}>{errorText}</Text>
-            </View>
-          ) : null}
+          {statusText ? <Text style={styles.infoText}>{statusText}</Text> : null}
+          {errorText ? <Text style={styles.errText}>{errorText}</Text> : null}
 
           <View style={styles.actions}>
             <Pressable
               onPress={handleCheck}
               disabled={checking || downloading}
-              style={({ pressed }) => [
-                styles.btnSecondary,
-                (checking || downloading) && { opacity: 0.6 },
-                pressed && { opacity: 0.8 },
-              ]}
+              style={styles.btnSecondary}
             >
-              {checking ? (
-                <ActivityIndicator size="small" color={COLORS.text} />
-              ) : (
-                <Ionicons name="refresh" size={15} color={COLORS.text} />
-              )}
               <Text style={styles.btnSecondaryText}>Kiểm tra</Text>
             </Pressable>
 
             <Pressable
               onPress={handleInstall}
               disabled={!release || downloading || checking}
-              style={({ pressed }) => [
-                styles.btnPrimary,
-                (!release || downloading || checking) && { opacity: 0.6 },
-                pressed && { opacity: 0.85 },
-              ]}
+              style={styles.btnPrimary}
             >
               {downloading ? (
                 <ActivityIndicator size="small" color="#FFFFFF" />
               ) : (
-                <Ionicons name="download-outline" size={17} color="#FFFFFF" />
+                <Ionicons name="download-outline" size={18} color="#FFFFFF" />
               )}
               <Text style={styles.btnPrimaryText}>
                 {Platform.OS === 'android'
                   ? release?.hasUpdate
-                    ? 'Tải & Cài đặt ngay'
-                    : 'Tải lại APK mới nhất'
-                  : 'Mở trang Releases'}
+                    ? 'Tải & Cài đặt'
+                    : 'Tải lại APK'
+                  : 'Mở Releases'}
               </Text>
             </Pressable>
           </View>
-        </View>
+        </GlassSurface>
       </View>
     </Modal>
   );
@@ -229,19 +189,19 @@ export function UpdateModal({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(5, 7, 14, 0.82)',
+    backgroundColor: 'rgba(0, 0, 0, 0.6)',
     justifyContent: 'center',
     alignItems: 'center',
     padding: 18,
   },
   sheet: {
     width: '100%',
-    maxWidth: 460,
-    backgroundColor: COLORS.surface,
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: COLORS.borderStrong,
+    maxWidth: 440,
+    borderRadius: RADIUS.sheet,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.hairlineStrong,
     padding: 18,
+    ...SQUIRCLE,
   },
   header: {
     flexDirection: 'row',
@@ -249,179 +209,131 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     marginBottom: 14,
   },
-  titleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
   title: {
-    color: COLORS.text,
-    fontSize: 16.5,
-    fontWeight: '700',
+    ...TYPE.headline,
+    color: COLORS.label,
+  },
+  closeBtn: {
+    width: TOUCH.minSize,
+    height: TOUCH.minSize,
+    borderRadius: RADIUS.control,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   versionRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 14,
-    marginBottom: 12,
+    gap: TOUCH.gap,
+    marginBottom: 14,
   },
   verBox: {
     flex: 1,
-    backgroundColor: COLORS.surfaceElevated,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    paddingVertical: 10,
+    backgroundColor: COLORS.surface,
+    borderRadius: RADIUS.card,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.hairline,
+    paddingVertical: 12,
     alignItems: 'center',
+    ...SQUIRCLE,
   },
   verBoxNew: {
-    borderColor: 'rgba(34, 197, 94, 0.5)',
-    backgroundColor: 'rgba(34, 197, 94, 0.1)',
+    borderColor: COLORS.accentBorder,
+    backgroundColor: COLORS.accentSoft,
   },
   verLabel: {
-    color: COLORS.textMuted,
-    fontSize: 11,
-    fontWeight: '600',
+    ...TYPE.caption,
+    color: COLORS.labelTertiary,
     marginBottom: 2,
   },
   verValue: {
-    color: COLORS.text,
-    fontSize: 18,
-    fontWeight: '800',
-  },
-  badgeNew: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    backgroundColor: COLORS.success,
-    paddingVertical: 6,
-    paddingHorizontal: 12,
-    borderRadius: 99,
-    alignSelf: 'center',
-    marginBottom: 12,
-  },
-  badgeNewText: {
-    color: '#052E16',
-    fontSize: 12.5,
-    fontWeight: '800',
+    ...TYPE.title2,
+    ...TYPE.mono,
+    color: COLORS.label,
   },
   notesScroll: {
-    maxHeight: 150,
-    backgroundColor: '#0E1220',
-    borderRadius: 11,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    padding: 11,
+    maxHeight: 140,
+    backgroundColor: COLORS.stage,
+    borderRadius: RADIUS.control,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.hairline,
+    padding: 12,
     marginBottom: 10,
-  },
-  notesTitle: {
-    color: COLORS.text,
-    fontSize: 12,
-    fontWeight: '700',
-    marginBottom: 4,
+    ...SQUIRCLE,
   },
   notesBody: {
-    color: COLORS.textSecondary,
-    fontSize: 12,
-    lineHeight: 17,
+    ...TYPE.footnote,
+    color: COLORS.labelSecondary,
+    lineHeight: 19,
   },
   apkMeta: {
-    color: COLORS.textMuted,
-    fontSize: 11.5,
+    ...TYPE.caption,
+    ...TYPE.mono,
+    color: COLORS.labelTertiary,
     marginBottom: 12,
   },
   progressBox: {
     marginBottom: 12,
   },
   progressBarBg: {
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: COLORS.surfaceHover,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: '#3A3A3C',
     overflow: 'hidden',
     marginBottom: 6,
   },
   progressBarFill: {
     height: '100%',
-    borderRadius: 4,
-    backgroundColor: COLORS.cyan,
+    borderRadius: 2,
+    backgroundColor: COLORS.accent,
   },
   progressText: {
-    color: COLORS.cyan,
-    fontSize: 12,
-    fontWeight: '600',
+    ...TYPE.caption,
+    ...TYPE.mono,
+    color: COLORS.accent,
     textAlign: 'center',
   },
-  infoBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: 'rgba(56, 189, 248, 0.12)',
-    borderWidth: 1,
-    borderColor: 'rgba(56, 189, 248, 0.35)',
-    padding: 10,
-    borderRadius: 10,
-    marginBottom: 12,
-  },
   infoText: {
-    flex: 1,
-    color: '#BAE6FD',
-    fontSize: 12,
-    lineHeight: 17,
-  },
-  errBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: 'rgba(239, 68, 68, 0.12)',
-    borderWidth: 1,
-    borderColor: 'rgba(239, 68, 68, 0.35)',
-    padding: 10,
-    borderRadius: 10,
+    ...TYPE.footnote,
+    color: COLORS.labelSecondary,
     marginBottom: 12,
   },
   errText: {
-    flex: 1,
-    color: '#FCA5A5',
-    fontSize: 12,
-    lineHeight: 17,
+    ...TYPE.footnote,
+    color: COLORS.dangerText,
+    marginBottom: 12,
   },
   actions: {
     flexDirection: 'row',
-    gap: 10,
+    gap: TOUCH.gap,
   },
   btnSecondary: {
-    flexDirection: 'row',
+    minHeight: TOUCH.minSize,
+    paddingHorizontal: 18,
+    borderRadius: RADIUS.control,
+    backgroundColor: COLORS.surfaceElevated,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
-    paddingHorizontal: 16,
-    paddingVertical: 11,
-    borderRadius: 11,
-    backgroundColor: COLORS.surfaceElevated,
-    borderWidth: 1,
-    borderColor: COLORS.borderStrong,
+    ...SQUIRCLE,
   },
   btnSecondaryText: {
-    color: COLORS.text,
-    fontSize: 13,
+    ...TYPE.subheadline,
+    color: COLORS.label,
     fontWeight: '600',
   },
   btnPrimary: {
     flex: 1,
+    minHeight: TOUCH.minSize,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 7,
-    paddingHorizontal: 16,
-    paddingVertical: 11,
-    borderRadius: 11,
-    backgroundColor: COLORS.primary,
+    gap: 8,
+    borderRadius: RADIUS.control,
+    backgroundColor: COLORS.accentFill,
+    ...SQUIRCLE,
   },
   btnPrimaryText: {
+    ...TYPE.subheadline,
     color: '#FFFFFF',
-    fontSize: 13.5,
-    fontWeight: '700',
+    fontWeight: '600',
   },
 });

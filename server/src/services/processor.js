@@ -76,6 +76,87 @@ async function probeMedia(filePath) {
   };
 }
 
+/**
+ * Trích xuất mảng peak sóng âm (mặc định 72 cột, chuẩn hoá 0.08..1.0) bằng ffmpeg-static.
+ * Trả về null nếu không đọc được để không làm lỗi probe/preview.
+ */
+function extractWaveformPeaks(filePath, bars = 72) {
+  return new Promise((resolve) => {
+    const args = [
+      '-v', 'error',
+      '-i', filePath,
+      '-vn',
+      '-ac', '1',
+      '-ar', '2000',
+      '-f', 'f32le',
+      '-',
+    ];
+    const chunks = [];
+    let totalBytes = 0;
+    const MAX_BYTES = 8 * 1024 * 1024; // ~16 phút mono 2kHz float32
+
+    let settled = false;
+    const done = (val) => {
+      if (!settled) {
+        settled = true;
+        resolve(val);
+      }
+    };
+
+    let proc;
+    try {
+      proc = spawn(ffmpegPath, args, { windowsHide: true });
+    } catch {
+      return done(null);
+    }
+
+    proc.stdout.on('data', (chunk) => {
+      if (totalBytes < MAX_BYTES) {
+        chunks.push(chunk);
+        totalBytes += chunk.length;
+      }
+    });
+
+    proc.on('error', () => done(null));
+    proc.on('close', (code) => {
+      if (code !== 0 && totalBytes === 0) return done(null);
+      try {
+        const buf = Buffer.concat(chunks);
+        const sampleCount = Math.floor(buf.length / 4);
+        if (sampleCount < bars) return done(null);
+
+        const peaks = new Array(bars).fill(0);
+        const blockSize = Math.max(1, Math.floor(sampleCount / bars));
+        let maxPeak = 0;
+
+        for (let i = 0; i < bars; i++) {
+          const start = i * blockSize;
+          const end = i === bars - 1 ? sampleCount : Math.min(sampleCount, start + blockSize);
+          let localMax = 0;
+          for (let j = start; j < end; j++) {
+            const amp = Math.abs(buf.readFloatLE(j * 4));
+            if (amp > localMax) localMax = amp;
+          }
+          peaks[i] = localMax;
+          if (localMax > maxPeak) maxPeak = localMax;
+        }
+
+        if (maxPeak <= 0.0001) {
+          return done(new Array(bars).fill(0.12));
+        }
+
+        const normalized = peaks.map((p) => {
+          const val = Math.pow(p / maxPeak, 0.72);
+          return Number(Math.max(0.08, Math.min(1, val)).toFixed(3));
+        });
+        done(normalized);
+      } catch {
+        done(null);
+      }
+    });
+  });
+}
+
 function cleanupOldFiles(maxAgeMs = 2 * 60 * 60 * 1000) {
   ensureTmpDir();
   const now = Date.now();
@@ -246,6 +327,8 @@ async function renderPreview({
     throw new Error('File không có kênh âm thanh để xử lý.');
   }
 
+  const waveform = await extractWaveformPeaks(inputPath, 72);
+
   const params = normalizeParams(rawParams);
   const totalDuration = probe.duration || 15;
   const start = Math.max(0, Math.min(Number(previewStart) || 0, Math.max(0, totalDuration - 1)));
@@ -306,6 +389,7 @@ async function renderPreview({
     previewStart: Number(start.toFixed(2)),
     previewDuration: Number(duration.toFixed(2)),
     probe,
+    waveform,
   };
 }
 
@@ -320,6 +404,8 @@ async function renderFull({
   if (!probe.hasAudio) {
     throw new Error('File không có kênh âm thanh để xử lý.');
   }
+
+  const waveform = await extractWaveformPeaks(inputPath, 72);
 
   const params = normalizeParams(rawParams);
   const canOutputVideo = probe.hasVideo && outputFormat === 'mp4';
@@ -469,6 +555,7 @@ module.exports = {
   ensureTmpDir,
   cleanupOldFiles,
   probeMedia,
+  extractWaveformPeaks,
   separateVocalAndBeat,
   renderPreview,
   renderFull,

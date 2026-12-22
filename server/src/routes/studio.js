@@ -9,6 +9,7 @@ const {
   TMP_DIR,
   ensureTmpDir,
   probeMedia,
+  extractWaveformPeaks,
   separateVocalAndBeat,
   renderPreview,
   renderFull,
@@ -70,7 +71,8 @@ router.post('/probe', upload.single('media'), async (req, res) => {
   }
   try {
     const probe = await probeMedia(mediaFile.path);
-    return res.json({ probe });
+    const waveform = probe.hasAudio ? await extractWaveformPeaks(mediaFile.path, 72) : null;
+    return res.json({ probe, waveform });
   } catch (err) {
     return res.status(500).json({ error: err.message || 'Không đọc được thông tin file.' });
   } finally {
@@ -139,6 +141,7 @@ router.post(
         previewDuration: result.previewDuration,
         duration: result.probe.duration,
         probe: result.probe,
+        waveform: result.waveform,
       });
     } catch (err) {
       console.error('[/api/preview error]', err);

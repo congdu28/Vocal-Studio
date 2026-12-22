@@ -2,12 +2,11 @@ import React, { useRef, useState } from 'react';
 import {
   LayoutChangeEvent,
   PanResponder,
-  Pressable,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
-import { COLORS } from '../constants/theme';
+import { COLORS, RADIUS, SQUIRCLE, TOUCH, TYPE } from '../constants/theme';
 
 interface StudioSliderProps {
   label: string;
@@ -20,8 +19,15 @@ interface StudioSliderProps {
   accentColor?: string;
   formatValue?: (val: number) => string;
   onChange: (val: number) => void;
+  onChangeComplete?: (val: number) => void;
 }
 
+/**
+ * Thanh trượt chuẩn Apple HIG:
+ * - Track mảnh 4pt, núm tròn 22pt nằm trong vùng chạm tối thiểu 44pt
+ * - Hiển thị giá trị SF Mono cố định cạnh nhãn + bong bóng nổi ngay trên núm khi kéo
+ * - Không dùng màu sặc sỡ; mặc định dùng duy nhất màu nhấn Accent Blue (#0A84FF)
+ */
 export function StudioSlider({
   label,
   value,
@@ -30,15 +36,22 @@ export function StudioSlider({
   step = 1,
   unit = '',
   hint,
-  accentColor = COLORS.primary,
+  accentColor = COLORS.accent,
   formatValue,
   onChange,
+  onChangeComplete,
 }: StudioSliderProps) {
   const [trackWidth, setTrackWidth] = useState(0);
+  const [dragging, setDragging] = useState(false);
+
   const trackWidthRef = useRef(0);
   const valueRef = useRef(value);
   valueRef.current = value;
   const startValRef = useRef(value);
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+  const onCompleteRef = useRef(onChangeComplete);
+  onCompleteRef.current = onChangeComplete;
 
   const clampAndStep = (raw: number) => {
     const clamped = Math.max(min, Math.min(max, raw));
@@ -48,24 +61,20 @@ export function StudioSlider({
 
   const ratio = max > min ? Math.max(0, Math.min(1, (value - min) / (max - min))) : 0;
 
-  const updateFromX = (locationX: number) => {
-    const width = trackWidthRef.current;
-    if (width <= 0) return;
-    const pct = Math.max(0, Math.min(1, locationX / width));
-    onChange(clampAndStep(min + pct * (max - min)));
-  };
-
   const panResponder = useRef(
     PanResponder.create({
       onStartShouldSetPanResponder: () => true,
       onMoveShouldSetPanResponder: () => true,
+      onPanResponderTerminationRequest: () => false,
       onPanResponderGrant: (evt) => {
+        setDragging(true);
         const width = trackWidthRef.current;
         if (width > 0) {
           const pct = Math.max(0, Math.min(1, evt.nativeEvent.locationX / width));
           const initial = clampAndStep(min + pct * (max - min));
           startValRef.current = initial;
-          onChange(initial);
+          valueRef.current = initial;
+          onChangeRef.current(initial);
         } else {
           startValRef.current = valueRef.current;
         }
@@ -74,8 +83,17 @@ export function StudioSlider({
         const width = trackWidthRef.current;
         if (width <= 0) return;
         const deltaRatio = gestureState.dx / width;
-        const nextVal = startValRef.current + deltaRatio * (max - min);
-        onChange(clampAndStep(nextVal));
+        const nextVal = clampAndStep(startValRef.current + deltaRatio * (max - min));
+        valueRef.current = nextVal;
+        onChangeRef.current(nextVal);
+      },
+      onPanResponderRelease: () => {
+        setDragging(false);
+        onCompleteRef.current?.(valueRef.current);
+      },
+      onPanResponderTerminate: () => {
+        setDragging(false);
+        onCompleteRef.current?.(valueRef.current);
       },
     })
   ).current;
@@ -87,7 +105,15 @@ export function StudioSlider({
   };
 
   const displayVal = formatValue ? formatValue(value) : `${value}${unit}`;
-  const thumbLeft = trackWidth > 0 ? Math.max(0, Math.min(trackWidth - 18, ratio * trackWidth - 9)) : 0;
+  const thumbSize = 22;
+  const thumbLeft =
+    trackWidth > 0
+      ? Math.max(0, Math.min(trackWidth - thumbSize, ratio * (trackWidth - thumbSize)))
+      : 0;
+  const pillLeft =
+    trackWidth > 0
+      ? Math.max(0, Math.min(trackWidth - 76, thumbLeft + thumbSize / 2 - 38))
+      : 0;
 
   return (
     <View style={styles.container}>
@@ -96,31 +122,27 @@ export function StudioSlider({
           <Text style={styles.label}>{label}</Text>
           {hint ? <Text style={styles.hint}>{hint}</Text> : null}
         </View>
-        <View style={styles.controlsRight}>
-          <Pressable
-            onPress={() => onChange(clampAndStep(value - step))}
-            style={({ pressed }) => [styles.nudgeBtn, pressed && styles.nudgeBtnPressed]}
-            hitSlop={6}
-          >
-            <Text style={styles.nudgeText}>−</Text>
-          </Pressable>
-          <Text style={[styles.valueText, { color: accentColor }]}>{displayVal}</Text>
-          <Pressable
-            onPress={() => onChange(clampAndStep(value + step))}
-            style={({ pressed }) => [styles.nudgeBtn, pressed && styles.nudgeBtnPressed]}
-            hitSlop={6}
-          >
-            <Text style={styles.nudgeText}>+</Text>
-          </Pressable>
-        </View>
+        <Text style={[styles.valueMono, dragging && { color: accentColor }]}>
+          {displayVal}
+        </Text>
       </View>
 
       <View
-        style={styles.trackTouchArea}
+        style={styles.touchArea}
         onLayout={handleLayout}
         {...panResponder.panHandlers}
       >
-        <View style={styles.trackBg}>
+        {/* Floating live value pill while dragging */}
+        {dragging && trackWidth > 0 ? (
+          <View
+            pointerEvents="none"
+            style={[styles.floatingPill, { left: pillLeft }]}
+          >
+            <Text style={styles.floatingPillText}>{displayVal}</Text>
+          </View>
+        ) : null}
+
+        <View style={styles.trackBg} pointerEvents="none">
           <View
             style={[
               styles.trackFill,
@@ -131,6 +153,7 @@ export function StudioSlider({
             ]}
           />
         </View>
+
         {trackWidth > 0 ? (
           <View
             pointerEvents="none"
@@ -138,7 +161,7 @@ export function StudioSlider({
               styles.thumb,
               {
                 left: thumbLeft,
-                borderColor: accentColor,
+                transform: [{ scale: dragging ? 1.12 : 1 }],
               },
             ]}
           />
@@ -150,80 +173,81 @@ export function StudioSlider({
 
 const styles = StyleSheet.create({
   container: {
-    marginBottom: 14,
+    marginBottom: 6,
   },
   header: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'baseline',
     justifyContent: 'space-between',
-    marginBottom: 6,
+    gap: 12,
   },
   labelWrap: {
     flex: 1,
-    paddingRight: 8,
   },
   label: {
-    color: COLORS.text,
-    fontSize: 13.5,
-    fontWeight: '600',
+    ...TYPE.subheadline,
+    color: COLORS.label,
+    fontWeight: '500',
   },
   hint: {
-    color: COLORS.textMuted,
-    fontSize: 11,
-    marginTop: 1,
+    ...TYPE.caption,
+    color: COLORS.labelTertiary,
+    marginTop: 2,
   },
-  controlsRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
+  valueMono: {
+    ...TYPE.subheadline,
+    ...TYPE.mono,
+    color: COLORS.labelSecondary,
+    minWidth: 68,
+    textAlign: 'right',
+    fontWeight: '600',
   },
-  nudgeBtn: {
-    width: 24,
-    height: 24,
-    borderRadius: 6,
-    backgroundColor: COLORS.surfaceHover,
-    borderWidth: 1,
-    borderColor: COLORS.borderStrong,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  nudgeBtnPressed: {
-    opacity: 0.7,
-  },
-  nudgeText: {
-    color: COLORS.text,
-    fontSize: 14,
-    fontWeight: '700',
-    lineHeight: 16,
-  },
-  valueText: {
-    fontSize: 12.5,
-    fontWeight: '700',
-    minWidth: 52,
-    textAlign: 'center',
-  },
-  trackTouchArea: {
-    height: 28,
+  touchArea: {
+    height: TOUCH.minSize,
     justifyContent: 'center',
     position: 'relative',
   },
   trackBg: {
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: '#232A40',
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: '#3A3A3C',
     overflow: 'hidden',
   },
   trackFill: {
     height: '100%',
-    borderRadius: 3,
+    borderRadius: 2,
   },
   thumb: {
     position: 'absolute',
-    width: 18,
-    height: 18,
-    borderRadius: 9,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
     backgroundColor: '#FFFFFF',
-    borderWidth: 3,
-    top: 5,
+    top: 11,
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.45,
+    shadowRadius: 4,
+    elevation: 4,
+  },
+  floatingPill: {
+    position: 'absolute',
+    top: -28,
+    width: 76,
+    paddingVertical: 4,
+    paddingHorizontal: 6,
+    borderRadius: RADIUS.control,
+    backgroundColor: COLORS.surfaceElevated,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.hairlineStrong,
+    alignItems: 'center',
+    zIndex: 10,
+    ...SQUIRCLE,
+  },
+  floatingPillText: {
+    ...TYPE.caption,
+    ...TYPE.mono,
+    color: COLORS.label,
+    fontWeight: '700',
   },
 });

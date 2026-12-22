@@ -10,6 +10,7 @@ const PRESETS = [
       dereverb: 40,
       declip: true,
       isolateVocal: false,
+      pitchSemitones: 0,
       warmth: 35,
       brightness: 15,
       deess: true,
@@ -33,6 +34,7 @@ const PRESETS = [
       dereverb: 45,
       declip: true,
       isolateVocal: false,
+      pitchSemitones: 0,
       warmth: 40,
       brightness: 25,
       deess: true,
@@ -56,6 +58,7 @@ const PRESETS = [
       dereverb: 30,
       declip: true,
       isolateVocal: false,
+      pitchSemitones: 0,
       warmth: 18,
       brightness: 22,
       deess: true,
@@ -79,6 +82,7 @@ const PRESETS = [
       dereverb: 50,
       declip: true,
       isolateVocal: false,
+      pitchSemitones: 0,
       warmth: 12,
       brightness: 45,
       deess: true,
@@ -102,6 +106,7 @@ const PRESETS = [
       dereverb: 20,
       declip: true,
       isolateVocal: false,
+      pitchSemitones: 0,
       warmth: 25,
       brightness: 20,
       deess: true,
@@ -122,6 +127,7 @@ const DEFAULT_PARAMS = {
   dereverb: 40,
   declip: true,
   isolateVocal: false,
+  pitchSemitones: 0,
   warmth: 35,
   brightness: 15,
   deess: true,
@@ -171,6 +177,7 @@ function normalizeParams(raw = {}) {
     dereverb: clamp(input.dereverb, 0, 100, base.dereverb),
     declip: normalizeBool(input.declip, base.declip),
     isolateVocal: normalizeBool(input.isolateVocal, base.isolateVocal),
+    pitchSemitones: clamp(input.pitchSemitones, -6, 6, base.pitchSemitones),
     warmth: clamp(input.warmth, -100, 100, base.warmth),
     brightness: clamp(input.brightness, -100, 100, base.brightness),
     deess: normalizeBool(input.deess, base.deess),
@@ -258,6 +265,12 @@ function buildVocalFilterGraph(rawParams, options = {}) {
   if (params.declip) {
     preFilters.push('adeclip=w=55:o=75:a=8:t=10:n=1000');
     preFilters.push('adeclick=w=55:o=75:a=2:t=2');
+  }
+
+  // 1.5. Pitch Shift (giữ nguyên âm sắc formant bằng rubberband)
+  if (Math.abs(params.pitchSemitones) >= 0.05) {
+    const pitchRatio = Math.pow(2, params.pitchSemitones / 12).toFixed(6);
+    preFilters.push(`rubberband=pitch=${pitchRatio}:formant=preserved`);
   }
 
   // 2. High-pass lọc ù nền / tiếng va chạm mic

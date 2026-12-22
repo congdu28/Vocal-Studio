@@ -1,8 +1,8 @@
 import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { StudioPreset } from '../types/studio';
-import { COLORS } from '../constants/theme';
+import { COLORS, RADIUS, SQUIRCLE, TOUCH, TYPE } from '../constants/theme';
 
 interface PresetCardProps {
   preset: StudioPreset;
@@ -10,86 +10,58 @@ interface PresetCardProps {
   onPress: () => void;
 }
 
+/**
+ * Chip Preset tối giản theo Apple HIG:
+ * - Bo góc mượt continuous 8px, cao tối thiểu 44pt
+ * - Chỉ dùng 1 màu nhấn duy nhất (Accent Blue) cho trạng thái active
+ */
 export function PresetCard({ preset, active, onPress }: PresetCardProps) {
   return (
     <Pressable
       onPress={onPress}
       style={({ pressed }) => [
-        styles.card,
-        active && {
-          borderColor: preset.color,
-          backgroundColor: `${preset.color}1F`,
-        },
-        pressed && { opacity: 0.85 },
+        styles.chip,
+        active && styles.chipActive,
+        pressed && { opacity: 0.78 },
       ]}
     >
-      <View
-        style={[
-          styles.iconWrap,
-          { backgroundColor: active ? preset.color : `${preset.color}28` },
-        ]}
-      >
-        <Ionicons
-          name={preset.icon}
-          size={18}
-          color={active ? '#090B12' : preset.color}
-        />
-      </View>
-      <Text style={styles.name} numberOfLines={1}>
+      <Ionicons
+        name={preset.icon}
+        size={18}
+        color={active ? COLORS.accent : COLORS.labelSecondary}
+      />
+      <Text style={[styles.name, active && styles.nameActive]} numberOfLines={1}>
         {preset.name}
       </Text>
-      <Text style={styles.desc} numberOfLines={2}>
-        {preset.description}
-      </Text>
-      {active ? (
-        <View style={[styles.badge, { backgroundColor: preset.color }]}>
-          <Text style={styles.badgeText}>Đang chọn</Text>
-        </View>
-      ) : null}
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
-  card: {
-    width: 158,
-    padding: 12,
-    borderRadius: 14,
-    backgroundColor: COLORS.surfaceElevated,
-    borderWidth: 1.5,
-    borderColor: COLORS.border,
-    marginRight: 10,
-  },
-  iconWrap: {
-    width: 34,
-    height: 34,
-    borderRadius: 10,
+  chip: {
+    minHeight: TOUCH.minSize,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 8,
+    gap: 8,
+    paddingHorizontal: 14,
+    borderRadius: RADIUS.control,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.hairline,
+    marginRight: TOUCH.gap,
+    ...SQUIRCLE,
+  },
+  chipActive: {
+    backgroundColor: COLORS.accentSoft,
+    borderColor: COLORS.accentBorder,
   },
   name: {
-    color: COLORS.text,
-    fontSize: 13.5,
-    fontWeight: '700',
-    marginBottom: 4,
+    ...TYPE.subheadline,
+    color: COLORS.labelSecondary,
+    fontWeight: '600',
   },
-  desc: {
-    color: COLORS.textSecondary,
-    fontSize: 11.5,
-    lineHeight: 15,
-    minHeight: 30,
-  },
-  badge: {
-    alignSelf: 'flex-start',
-    marginTop: 8,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 99,
-  },
-  badgeText: {
-    color: '#090B12',
-    fontSize: 10,
-    fontWeight: '800',
+  nameActive: {
+    color: COLORS.label,
   },
 });

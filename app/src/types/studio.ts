@@ -1,32 +1,33 @@
-export type StudioMode = 'single' | 'mix' | 'record' | 'separate';
+export type StudioTab = 'studio' | 'record' | 'separate' | 'settings';
+export type StudioMode = 'single' | 'mix';
 export type OutputFormat = 'mp4' | 'mp3' | 'wav';
 
 export interface StudioParams {
   presetId: string;
-  denoise: number;       // 0 .. 100
-  dereverb: number;      // 0 .. 100 (khử vang phòng sâu)
-  declip: boolean;       // phục hồi tiếng vỡ / lép bép
-  isolateVocal: boolean; // tách giọng trước khi chỉnh (khi hát chung loa)
-  warmth: number;        // -100 .. 100
-  brightness: number;    // -100 .. 100
+  denoise: number;        // 0 .. 100
+  dereverb: number;       // 0 .. 100
+  declip: boolean;
+  isolateVocal: boolean;
+  pitchSemitones: number; // -6 .. +6 semitones (rubberband formant-preserved)
+  warmth: number;         // -100 .. 100
+  brightness: number;     // -100 .. 100
   deess: boolean;
-  compression: number;   // 0 .. 100
-  reverb: number;        // 0 .. 100
-  echo: number;          // 0 .. 100
+  compression: number;    // 0 .. 100
+  reverb: number;         // 0 .. 100
+  echo: number;           // 0 .. 100
   loudnorm: boolean;
-  vocalGain: number;     // 0 .. 200
-  beatGain: number;      // 0 .. 200
-  syncMs: number;        // -2000 .. 2000
-  trimStart: number;     // seconds
-  trimEnd: number;       // seconds (0 = end of file)
+  vocalGain: number;      // 0 .. 200
+  beatGain: number;       // 0 .. 200
+  syncMs: number;         // -2000 .. 2000
+  trimStart: number;      // seconds
+  trimEnd: number;        // seconds (0 = end of file)
 }
 
 export interface StudioPreset {
   id: string;
   name: string;
   description: string;
-  icon: 'heart' | 'musical-notes' | 'cafe' | 'flash' | 'mic';
-  color: string;
+  icon: 'heart-outline' | 'musical-notes-outline' | 'cafe-outline' | 'flash-outline' | 'mic-outline';
   params: Omit<StudioParams, 'presetId' | 'trimStart' | 'trimEnd'>;
 }
 
@@ -50,6 +51,11 @@ export interface ProbeInfo {
   videoCodec: string | null;
 }
 
+export interface ProbeResponse {
+  probe: ProbeInfo;
+  waveform?: number[] | null;
+}
+
 export interface AiCapabilities {
   vocalSeparation: 'demucs' | 'dsp-smart';
   deepDereverb: 'deepfilter' | 'dsp-deep';
@@ -70,6 +76,7 @@ export interface PreviewResponse {
   previewDuration: number;
   duration: number;
   probe: ProbeInfo;
+  waveform?: number[] | null;
 }
 
 export interface RenderResponse {

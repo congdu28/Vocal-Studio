@@ -4,7 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { RenderResponse } from '../types/studio';
-import { COLORS } from '../constants/theme';
+import { COLORS, RADIUS, SQUIRCLE, TOUCH, TYPE } from '../constants/theme';
 import { formatBytes, formatSeconds } from '../utils/format';
 import { saveOrShareFile } from '../services/api';
 
@@ -85,7 +85,7 @@ export function ResultPlayerCard({ result }: ResultPlayerCardProps) {
       );
       setSaveMsg(
         action === 'shared'
-          ? 'Đã mở bảng chia sẻ / lưu về máy.'
+          ? 'Đã mở bảng chia sẻ / lưu về thiết bị.'
           : 'Đã bắt đầu tải file về thiết bị.'
       );
     } catch (err: any) {
@@ -98,12 +98,12 @@ export function ResultPlayerCard({ result }: ResultPlayerCardProps) {
   return (
     <View style={styles.card}>
       <View style={styles.header}>
-        <View style={styles.doneBadge}>
-          <Ionicons name="checkmark-circle" size={18} color={COLORS.success} />
-          <Text style={styles.doneText}>Xuất bản Studio thành công!</Text>
+        <View style={styles.doneRow}>
+          <Ionicons name="checkmark-circle-outline" size={20} color={COLORS.success} />
+          <Text style={styles.doneText}>Đã xuất bản Studio</Text>
         </View>
         <Text style={styles.meta}>
-          {result.format.toUpperCase()} • {formatSeconds(result.duration)} •{' '}
+          {result.format.toUpperCase()} · {formatSeconds(result.duration)} ·{' '}
           {formatBytes(result.sizeBytes)}
         </Text>
       </View>
@@ -130,10 +130,10 @@ export function ResultPlayerCard({ result }: ResultPlayerCardProps) {
         {saving ? (
           <ActivityIndicator size="small" color="#FFFFFF" />
         ) : (
-          <Ionicons name="download-outline" size={19} color="#FFFFFF" />
+          <Ionicons name="download-outline" size={20} color="#FFFFFF" />
         )}
         <Text style={styles.downloadBtnText}>
-          {saving ? 'Đang chuẩn bị file...' : 'Tải về / Chia sẻ lên TikTok, Facebook, Zalo'}
+          {saving ? 'Đang chuẩn bị...' : 'Tải về / Chia sẻ'}
         </Text>
       </Pressable>
 
@@ -144,38 +144,40 @@ export function ResultPlayerCard({ result }: ResultPlayerCardProps) {
 
 const styles = StyleSheet.create({
   card: {
-    marginTop: 14,
+    marginTop: 16,
     padding: 14,
-    borderRadius: 14,
-    backgroundColor: 'rgba(34, 197, 94, 0.08)',
-    borderWidth: 1.5,
-    borderColor: 'rgba(34, 197, 94, 0.4)',
+    borderRadius: RADIUS.card,
+    backgroundColor: COLORS.surface,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.hairlineStrong,
+    ...SQUIRCLE,
   },
   header: {
-    marginBottom: 10,
+    marginBottom: 12,
   },
-  doneBadge: {
+  doneRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 8,
     marginBottom: 4,
   },
   doneText: {
-    color: '#86EFAC',
-    fontSize: 14.5,
-    fontWeight: '700',
+    ...TYPE.headline,
+    color: COLORS.label,
   },
   meta: {
-    color: COLORS.textSecondary,
-    fontSize: 12,
+    ...TYPE.caption,
+    ...TYPE.mono,
+    color: COLORS.labelSecondary,
   },
   videoWrap: {
     width: '100%',
-    height: 240,
-    borderRadius: 12,
+    height: 220,
+    borderRadius: RADIUS.control,
     overflow: 'hidden',
     backgroundColor: '#000000',
     marginBottom: 10,
+    ...SQUIRCLE,
   },
   videoView: {
     width: '100%',
@@ -185,64 +187,68 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    backgroundColor: COLORS.surface,
-    borderRadius: 12,
-    padding: 12,
+    backgroundColor: COLORS.stage,
+    borderRadius: RADIUS.control,
+    padding: 10,
     marginBottom: 10,
-    borderWidth: 1,
-    borderColor: COLORS.border,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.hairline,
+    ...SQUIRCLE,
   },
   audioPlayBtn: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    backgroundColor: COLORS.success,
+    width: TOUCH.minSize,
+    height: TOUCH.minSize,
+    borderRadius: TOUCH.minSize / 2,
+    backgroundColor: COLORS.accentFill,
     alignItems: 'center',
     justifyContent: 'center',
   },
   barBg: {
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: COLORS.surfaceHover,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: '#3A3A3C',
     overflow: 'hidden',
-    marginBottom: 5,
+    marginBottom: 6,
   },
   barFill: {
     height: '100%',
-    borderRadius: 3,
-    backgroundColor: COLORS.success,
+    borderRadius: 2,
+    backgroundColor: COLORS.accent,
   },
   timeRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
   },
   timeText: {
-    color: COLORS.textMuted,
-    fontSize: 11,
+    ...TYPE.caption,
+    ...TYPE.mono,
+    color: COLORS.labelSecondary,
   },
   filename: {
-    color: COLORS.textSecondary,
-    fontSize: 12,
-    marginBottom: 10,
+    ...TYPE.caption,
+    ...TYPE.mono,
+    color: COLORS.labelTertiary,
+    marginBottom: 12,
   },
   downloadBtn: {
+    minHeight: TOUCH.minSize,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    backgroundColor: COLORS.success,
-    paddingVertical: 13,
-    paddingHorizontal: 14,
-    borderRadius: 12,
+    backgroundColor: COLORS.accentFill,
+    paddingHorizontal: 16,
+    borderRadius: RADIUS.control,
+    ...SQUIRCLE,
   },
   downloadBtnText: {
-    color: '#052E16',
-    fontSize: 13.5,
-    fontWeight: '800',
+    ...TYPE.callout,
+    color: '#FFFFFF',
+    fontWeight: '600',
   },
   saveMsg: {
-    color: '#86EFAC',
-    fontSize: 12,
+    ...TYPE.caption,
+    color: COLORS.labelSecondary,
     textAlign: 'center',
     marginTop: 8,
   },

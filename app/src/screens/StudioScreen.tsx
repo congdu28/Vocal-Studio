@@ -1,18 +1,18 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Platform,
   Pressable,
   ScrollView,
   StyleSheet,
-  Switch,
   Text,
-  TextInput,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { COLORS } from '../constants/theme';
+import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
+import * as DocumentPicker from 'expo-document-picker';
+import { COLORS, RADIUS, SQUIRCLE, TOUCH, TYPE } from '../constants/theme';
 import { INITIAL_PARAMS, PRESETS } from '../constants/presets';
 import { APP_VERSION } from '../constants/version';
 import {
@@ -22,60 +22,104 @@ import {
   ReleaseInfo,
   RenderResponse,
   SelectedMedia,
-  StudioMode,
   StudioParams,
   StudioPreset,
+  StudioTab,
 } from '../types/studio';
 import {
   checkHealth,
   getDefaultServerUrl,
   loadSavedServerUrl,
   requestPreview,
+  requestProbe,
   requestRender,
   saveServerUrl,
 } from '../services/api';
 import { checkLatestRelease } from '../services/updater';
+import { GlassSurface } from '../components/GlassSurface';
+import { WaveformView } from '../components/WaveformView';
 import { PresetCard } from '../components/PresetCard';
-import { MediaPickerCard } from '../components/MediaPickerCard';
 import { StudioSlider } from '../components/StudioSlider';
-import { BeforeAfterPlayer } from '../components/BeforeAfterPlayer';
-import { ResultPlayerCard } from '../components/ResultPlayerCard';
-import { ServerModal } from '../components/ServerModal';
-import { UpdateModal } from '../components/UpdateModal';
+import { SheetSection, StudioBottomSheet } from '../components/StudioBottomSheet';
+import { ExportSheet } from '../components/ExportSheet';
 import { RecorderStudio } from '../components/RecorderStudio';
 import { VocalSeparatorPanel } from '../components/VocalSeparatorPanel';
+import { SettingsPanel } from '../components/SettingsPanel';
+import { UpdateModal } from '../components/UpdateModal';
+
+const MAX_HISTORY = 30;
+
+function formatVolumeDb(gainPct: number): string {
+  if (gainPct <= 0) return '-∞ dB';
+  const db = 20 * Math.log10(gainPct / 100);
+  const sign = db > 0.05 ? '+' : '';
+  return `${sign}${db.toFixed(1)} dB`;
+}
+
+function formatPitch(st: number): string {
+  if (Math.abs(st) < 0.05) return '0.0 st';
+  return `${st > 0 ? '+' : ''}${st.toFixed(1)} st`;
+}
+
+function guessIsVideo(mimeType?: string | null, name?: string | null): boolean {
+  const mt = (mimeType || '').toLowerCase();
+  if (mt.startsWith('video/')) return true;
+  if (mt.startsWith('audio/')) return false;
+  return /\.(mp4|mov|mkv|webm|avi|3gp|m4v)$/i.test(name || '');
+}
 
 export function StudioScreen() {
+  const insets = useSafeAreaInsets();
+
+  const [activeTab, setActiveTab] = useState<StudioTab>('studio');
   const [serverUrl, setServerUrl] = useState(getDefaultServerUrl());
   const [serverOnline, setServerOnline] = useState<boolean | null>(null);
   const [aiCapabilities, setAiCapabilities] = useState<AiCapabilities | undefined>(undefined);
-  const [serverModalOpen, setServerModalOpen] = useState(false);
 
-  const [updateModalOpen, setUpdateModalOpen] = useState(false);
   const [releaseInfo, setReleaseInfo] = useState<ReleaseInfo | null>(null);
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
 
-  const [mode, setMode] = useState<StudioMode>('single');
   const [media, setMedia] = useState<SelectedMedia | null>(null);
   const [beat, setBeat] = useState<SelectedMedia | null>(null);
+  const [waveformPeaks, setWaveformPeaks] = useState<number[] | null>(null);
 
   const [params, setParams] = useState<StudioParams>(INITIAL_PARAMS);
-  const [showAdvanced, setShowAdvanced] = useState(true);
+  const [pastHistory, setPastHistory] = useState<StudioParams[]>([]);
+  const [futureHistory, setFutureHistory] = useState<StudioParams[]>([]);
+  const pendingDragSnapshotRef = useRef<StudioParams | null>(null);
+  const paramsRef = useRef<StudioParams>(params);
+  paramsRef.current = params;
 
   const [previewStart, setPreviewStart] = useState(0);
   const [trimStartText, setTrimStartText] = useState('0');
   const [trimEndText, setTrimEndText] = useState('0');
 
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [sheetSection, setSheetSection] = useState<SheetSection>('eq');
+
+  const [exportOpen, setExportOpen] = useState(false);
   const [outputFormat, setOutputFormat] = useState<OutputFormat>('mp4');
 
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewResult, setPreviewResult] = useState<PreviewResponse | null>(null);
+  const [previewMode, setPreviewMode] = useState<'before' | 'after'>('after');
 
   const [renderLoading, setRenderLoading] = useState(false);
   const [renderResult, setRenderResult] = useState<RenderResponse | null>(null);
-
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Kiểm tra kết nối Server & kiểm tra bản cập nhật GitHub Release âm thầm khi mở app
+  // Audio preview players wired directly into Hero Waveform
+  const beforePlayer = useAudioPlayer(previewResult?.beforeUrl || null, { updateInterval: 150 });
+  const afterPlayer = useAudioPlayer(previewResult?.afterUrl || null, { updateInterval: 150 });
+  const beforeStatus = useAudioPlayerStatus(beforePlayer);
+  const afterStatus = useAudioPlayerStatus(afterPlayer);
+
+  const activePlayer = previewMode === 'after' ? afterPlayer : beforePlayer;
+  const activeStatus = previewMode === 'after' ? afterStatus : beforeStatus;
+  const otherPlayer = previewMode === 'after' ? beforePlayer : afterPlayer;
+  const isPlaying = Boolean(beforeStatus.playing || afterStatus.playing);
+
+  // Startup: load server URL, health check, silent update check
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -83,10 +127,10 @@ export function StudioScreen() {
       if (cancelled) return;
       setServerUrl(saved);
       try {
-        const health = await checkHealth(saved);
+        const h = await checkHealth(saved);
         if (!cancelled) {
           setServerOnline(true);
-          setAiCapabilities(health.aiCapabilities);
+          setAiCapabilities(h.aiCapabilities);
         }
       } catch {
         if (!cancelled) setServerOnline(false);
@@ -98,7 +142,7 @@ export function StudioScreen() {
         const latest = await checkLatestRelease();
         if (!cancelled) setReleaseInfo(latest);
       } catch {
-        // Bỏ qua lỗi mạng khi tự kiểm tra bản cập nhật nền
+        // silent
       }
     })();
 
@@ -107,19 +151,100 @@ export function StudioScreen() {
     };
   }, []);
 
+  // When media changes: fetch real waveform peaks from server if online
   useEffect(() => {
-    if (!media) return;
-    if (media.isVideo) {
-      setOutputFormat('mp4');
-    } else if (outputFormat === 'mp4') {
-      setOutputFormat('mp3');
+    if (!media) {
+      setWaveformPeaks(null);
+      setPreviewResult(null);
+      setRenderResult(null);
+      setErrorMsg(null);
+      return;
     }
+
+    if (media.isVideo) setOutputFormat('mp4');
+    else if (outputFormat === 'mp4') setOutputFormat('mp3');
+
     setPreviewResult(null);
     setRenderResult(null);
+    setPreviewStart(0);
     setErrorMsg(null);
+
+    if (serverOnline) {
+      let cancelled = false;
+      (async () => {
+        try {
+          const res = await requestProbe({ serverUrl, media });
+          if (cancelled) return;
+          if (res.waveform) setWaveformPeaks(res.waveform);
+          if (res.probe?.duration) {
+            setMedia((prev) =>
+              prev && prev.uri === media.uri
+                ? { ...prev, durationSec: res.probe.duration }
+                : prev
+            );
+          }
+        } catch {
+          // fallback placeholder waveform stays clean
+        }
+      })();
+      return () => {
+        cancelled = true;
+      };
+    }
   }, [media?.uri]);
 
+  // Undo / Redo helpers
+  const pushSnapshot = (snapshot: StudioParams) => {
+    setPastHistory((prev) => [...prev.slice(-(MAX_HISTORY - 1)), snapshot]);
+    setFutureHistory([]);
+  };
+
+  const handleUndo = () => {
+    setPastHistory((prev) => {
+      if (prev.length === 0) return prev;
+      const last = prev[prev.length - 1];
+      setFutureHistory((f) => [paramsRef.current, ...f.slice(0, MAX_HISTORY - 1)]);
+      setParams(last);
+      return prev.slice(0, -1);
+    });
+  };
+
+  const handleRedo = () => {
+    setFutureHistory((prev) => {
+      if (prev.length === 0) return prev;
+      const next = prev[0];
+      setPastHistory((p) => [...p.slice(-(MAX_HISTORY - 1)), paramsRef.current]);
+      setParams(next);
+      return prev.slice(1);
+    });
+  };
+
+  const updateParam = <K extends keyof StudioParams>(
+    key: K,
+    val: StudioParams[K],
+    commitImmediately = false
+  ) => {
+    if (commitImmediately) {
+      pushSnapshot(paramsRef.current);
+      setParams((prev) => ({ ...prev, [key]: val }));
+      pendingDragSnapshotRef.current = null;
+      return;
+    }
+    if (!pendingDragSnapshotRef.current) {
+      pendingDragSnapshotRef.current = paramsRef.current;
+    }
+    setParams((prev) => ({ ...prev, [key]: val }));
+  };
+
+  const commitPendingHistory = () => {
+    if (pendingDragSnapshotRef.current) {
+      pushSnapshot(pendingDragSnapshotRef.current);
+      pendingDragSnapshotRef.current = null;
+    }
+  };
+
   const handleSelectPreset = (preset: StudioPreset) => {
+    pushSnapshot(paramsRef.current);
     setParams((prev) => ({
       ...prev,
       ...preset.params,
@@ -128,51 +253,65 @@ export function StudioScreen() {
     }));
   };
 
-  const updateParam = <K extends keyof StudioParams>(key: K, val: StudioParams[K]) => {
-    setParams((prev) => ({ ...prev, [key]: val }));
-  };
-
   const buildCurrentParams = (): StudioParams => {
     const tStart = Math.max(0, parseFloat(trimStartText.replace(',', '.')) || 0);
     const tEnd = Math.max(0, parseFloat(trimEndText.replace(',', '.')) || 0);
     return {
-      ...params,
+      ...paramsRef.current,
       trimStart: tStart,
       trimEnd: tEnd > tStart ? tEnd : 0,
     };
   };
 
-  const handleSaveServer = async (url: string, online: boolean) => {
+  const handleSaveServer = async (url: string, online: boolean, caps?: AiCapabilities) => {
     const clean = await saveServerUrl(url);
     setServerUrl(clean);
     setServerOnline(online);
+    if (caps) setAiCapabilities(caps);
+  };
+
+  const handlePickMedia = async () => {
     try {
-      const health = await checkHealth(clean);
-      setServerOnline(true);
-      setAiCapabilities(health.aiCapabilities);
-    } catch {
-      if (!online) setServerOnline(false);
+      const res = await DocumentPicker.getDocumentAsync({
+        type: ['video/*', 'audio/*'],
+        copyToCacheDirectory: true,
+        multiple: false,
+      });
+      if (res.canceled || !res.assets?.length) return;
+      const asset = res.assets[0];
+      const isVideo = guessIsVideo(asset.mimeType, asset.name);
+      setMedia({
+        uri: asset.uri,
+        name: asset.name || (isVideo ? 'video.mp4' : 'audio.m4a'),
+        mimeType: asset.mimeType || (isVideo ? 'video/mp4' : 'audio/mpeg'),
+        size: asset.size,
+        isVideo,
+        webFile: asset.file,
+      });
+    } catch (err) {
+      console.warn('Picker error:', err);
     }
   };
 
   const handlePreview = async () => {
-    if (!media) {
-      setErrorMsg('Hãy chọn video hoặc file ghi âm giọng hát trước.');
-      return;
-    }
+    if (!media) return;
+    beforePlayer.pause();
+    afterPlayer.pause();
     setErrorMsg(null);
     setPreviewLoading(true);
     try {
       const res = await requestPreview({
         serverUrl,
         media,
-        beat: mode === 'mix' ? beat : null,
+        beat,
         params: buildCurrentParams(),
         previewStart,
         previewDuration: 15,
       });
       setPreviewResult(res);
+      setPreviewMode('after');
       setServerOnline(true);
+      if (res.waveform) setWaveformPeaks(res.waveform);
       if (res.duration && !media.durationSec) {
         setMedia((prev) => (prev ? { ...prev, durationSec: res.duration } : prev));
       }
@@ -185,11 +324,46 @@ export function StudioScreen() {
     }
   };
 
-  const handleRender = async () => {
-    if (!media) {
-      setErrorMsg('Hãy chọn video hoặc file ghi âm giọng hát trước.');
+  const handleTogglePlay = () => {
+    if (!previewResult) {
+      void handlePreview();
       return;
     }
+    if (activeStatus.playing) {
+      activePlayer.pause();
+    } else {
+      otherPlayer.pause();
+      const dur = activeStatus.duration || previewResult.previewDuration || 15;
+      if (dur > 0 && activeStatus.currentTime >= dur - 0.25) {
+        activePlayer.seekTo(0);
+      }
+      activePlayer.play();
+    }
+  };
+
+  const handleSwitchPreviewMode = (nextMode: 'before' | 'after') => {
+    if (nextMode === previewMode || !previewResult) return;
+    const wasPlaying = activeStatus.playing;
+    const pos = activeStatus.currentTime || 0;
+    activePlayer.pause();
+    const target = nextMode === 'after' ? afterPlayer : beforePlayer;
+    target.seekTo(pos);
+    setPreviewMode(nextMode);
+    if (wasPlaying) target.play();
+  };
+
+  const handleScrubRatio = (ratio: number) => {
+    const dur = media?.durationSec || 180;
+    if (previewResult) {
+      const prevDur = activeStatus.duration || previewResult.previewDuration || 15;
+      activePlayer.seekTo(ratio * prevDur);
+    } else {
+      setPreviewStart(Math.max(0, Math.floor(ratio * Math.max(10, dur - 5))));
+    }
+  };
+
+  const handleRender = async () => {
+    if (!media) return;
     setErrorMsg(null);
     setRenderLoading(true);
     setRenderResult(null);
@@ -197,7 +371,7 @@ export function StudioScreen() {
       const res = await requestRender({
         serverUrl,
         media,
-        beat: mode === 'mix' ? beat : null,
+        beat,
         params: buildCurrentParams(),
         outputFormat: media.isVideo
           ? outputFormat
@@ -216,299 +390,172 @@ export function StudioScreen() {
     }
   };
 
+  const openDeepSheet = (section: SheetSection) => {
+    setSheetSection(section);
+    setSheetOpen(true);
+  };
+
   const handleRecordingReady = (vocal: SelectedMedia, recBeat: SelectedMedia | null) => {
     setMedia(vocal);
-    if (recBeat) {
-      setBeat(recBeat);
-      setMode('mix');
-    } else {
-      setMode('single');
-    }
-    setErrorMsg(null);
+    if (recBeat) setBeat(recBeat);
+    setActiveTab('studio');
   };
 
   const handleSeparatedVocal = (vocal: SelectedMedia) => {
     setMedia(vocal);
-    setMode('single');
-    setErrorMsg(null);
+    setActiveTab('studio');
   };
 
   const handleSeparatedBeat = (sepBeat: SelectedMedia) => {
     setBeat(sepBeat);
-    setMode('record');
-    setErrorMsg(null);
+    setActiveTab('record');
   };
 
-  const activePreset = PRESETS.find((p) => p.id === params.presetId) || PRESETS[0];
-  const isEditorMode = mode === 'single' || mode === 'mix';
+  const playProgress = previewResult
+    ? Math.min(
+        1,
+        (activeStatus.currentTime || 0) /
+          Math.max(0.5, activeStatus.duration || previewResult.previewDuration || 15)
+      )
+    : 0;
+
+  const canUndo = pastHistory.length > 0;
+  const canRedo = futureHistory.length > 0;
+  const topToolbarHeight = 60;
+  const tabBarHeight = 66 + Math.max(insets.bottom, 6);
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
-      <ScrollView
-        style={styles.scroll}
-        contentContainerStyle={styles.scrollContent}
-        keyboardShouldPersistTaps="handled"
-      >
-        <View style={styles.innerContainer}>
-          {/* HEADER */}
-          <View style={styles.header}>
-            <View style={styles.brandRow}>
-              <View style={styles.logoBox}>
-                <Ionicons name="mic" size={22} color="#FFFFFF" />
-              </View>
-              <View>
-                <View style={styles.titleLine}>
-                  <Text style={styles.appTitle}>Vocal Studio</Text>
-                  <View style={styles.versionBadge}>
-                    <Text style={styles.versionText}>{APP_VERSION}</Text>
-                  </View>
-                </View>
-                <Text style={styles.appTagline}>
-                  Phòng thu karaoke bỏ túi trên điện thoại & web
-                </Text>
-              </View>
-            </View>
-
-            <View style={styles.headerActions}>
+      <View style={styles.root}>
+        {/* MAIN CONTENT */}
+        <ScrollView
+          style={styles.scroll}
+          contentContainerStyle={[
+            styles.scrollContent,
+            {
+              paddingTop: topToolbarHeight + 12,
+              paddingBottom: tabBarHeight + 24,
+            },
+          ]}
+          keyboardShouldPersistTaps="handled"
+        >
+          <View style={styles.innerContainer}>
+            {/* Subtle Update Banner */}
+            {releaseInfo?.hasUpdate ? (
               <Pressable
                 onPress={() => setUpdateModalOpen(true)}
-                style={({ pressed }) => [
-                  styles.updatePill,
-                  releaseInfo?.hasUpdate && styles.updatePillActive,
-                  pressed && { opacity: 0.8 },
-                ]}
+                style={styles.updateBanner}
               >
-                <Ionicons
-                  name="cloud-download-outline"
-                  size={15}
-                  color={releaseInfo?.hasUpdate ? '#86EFAC' : COLORS.cyan}
-                />
-                <Text
-                  style={[
-                    styles.updatePillText,
-                    releaseInfo?.hasUpdate && { color: '#86EFAC' },
-                  ]}
-                >
-                  {releaseInfo?.hasUpdate ? `Có ${releaseInfo.latestVersion}` : 'Cập nhật'}
+                <Ionicons name="cloud-download-outline" size={18} color={COLORS.accent} />
+                <Text style={styles.updateBannerText}>
+                  Có bản cập nhật mới <Text style={styles.monoBold}>{releaseInfo.latestVersion}</Text>
                 </Text>
-                {releaseInfo?.hasUpdate ? <View style={styles.updateDot} /> : null}
+                <Ionicons name="chevron-forward" size={16} color={COLORS.labelSecondary} />
               </Pressable>
+            ) : null}
 
+            {/* Subtle Offline Warning */}
+            {serverOnline === false && activeTab !== 'settings' && activeTab !== 'record' ? (
               <Pressable
-                onPress={() => setServerModalOpen(true)}
-                style={({ pressed }) => [
-                  styles.serverPill,
-                  serverOnline === true && styles.serverOnline,
-                  serverOnline === false && styles.serverOffline,
-                  pressed && { opacity: 0.8 },
-                ]}
+                onPress={() => setActiveTab('settings')}
+                style={styles.offlineBanner}
               >
-                <View
-                  style={[
-                    styles.statusDot,
-                    {
-                      backgroundColor:
-                        serverOnline === true
-                          ? COLORS.success
-                          : serverOnline === false
-                            ? COLORS.danger
-                            : COLORS.warning,
-                    },
-                  ]}
-                />
-                <Text style={styles.serverPillText}>
-                  {serverOnline === true
-                    ? 'Server OK'
-                    : serverOnline === false
-                      ? 'Offline'
-                      : '...'}
+                <Ionicons name="wifi-outline" size={18} color={COLORS.warning} />
+                <Text style={styles.offlineBannerText}>
+                  Chưa kết nối máy chủ FFmpeg. Chạm để cấu hình IP.
                 </Text>
-                <Ionicons name="settings-outline" size={14} color={COLORS.textSecondary} />
               </Pressable>
-            </View>
-          </View>
+            ) : null}
 
-          {/* BANNER CÓ BẢN CẬP NHẬT MỚI */}
-          {releaseInfo?.hasUpdate ? (
-            <Pressable
-              onPress={() => setUpdateModalOpen(true)}
-              style={styles.updateBanner}
-            >
-              <Ionicons name="sparkles" size={17} color="#86EFAC" />
-              <Text style={styles.updateBannerText}>
-                Đã có bản mới <Text style={{ fontWeight: '800' }}>{releaseInfo.latestVersion}</Text>! Chạm vào đây để tải APK và cài đặt trực tiếp.
-              </Text>
-              <Ionicons name="chevron-forward" size={16} color="#86EFAC" />
-            </Pressable>
-          ) : null}
-
-          {/* BANNER KHI CHƯA KẾT NỐI SERVER */}
-          {serverOnline === false && mode !== 'record' ? (
-            <Pressable
-              onPress={() => setServerModalOpen(true)}
-              style={styles.offlineBanner}
-            >
-              <Ionicons name="warning-outline" size={18} color="#FCD34D" />
-              <Text style={styles.offlineBannerText}>
-                Chưa kết nối máy chủ FFmpeg ({serverUrl}). Chạm vào đây để nhập IP máy tính của bạn.
-              </Text>
-            </Pressable>
-          ) : null}
-
-          {/* THANH CHỌN 4 CHẾ ĐỘ */}
-          <View style={styles.modeGrid}>
-            <Pressable
-              onPress={() => setMode('single')}
-              style={[styles.modeTab, mode === 'single' && styles.modeTabActive]}
-            >
-              <Ionicons
-                name="film-outline"
-                size={16}
-                color={mode === 'single' ? '#FFFFFF' : COLORS.textSecondary}
-              />
-              <Text style={[styles.modeTabText, mode === 'single' && styles.modeTabTextActive]}>
-                Sửa 1 File
-              </Text>
-            </Pressable>
-
-            <Pressable
-              onPress={() => setMode('mix')}
-              style={[styles.modeTab, mode === 'mix' && styles.modeTabActive]}
-            >
-              <Ionicons
-                name="layers-outline"
-                size={16}
-                color={mode === 'mix' ? '#FFFFFF' : COLORS.textSecondary}
-              />
-              <Text style={[styles.modeTabText, mode === 'mix' && styles.modeTabTextActive]}>
-                Ghép + Beat
-              </Text>
-            </Pressable>
-
-            <Pressable
-              onPress={() => setMode('record')}
-              style={[styles.modeTab, mode === 'record' && styles.modeTabRecordActive]}
-            >
-              <Ionicons
-                name="mic-outline"
-                size={16}
-                color={mode === 'record' ? '#FFFFFF' : '#FB7185'}
-              />
-              <Text style={[styles.modeTabText, mode === 'record' && styles.modeTabTextActive]}>
-                Thu Âm
-              </Text>
-            </Pressable>
-
-            <Pressable
-              onPress={() => setMode('separate')}
-              style={[styles.modeTab, mode === 'separate' && styles.modeTabSepActive]}
-            >
-              <Ionicons
-                name="git-branch-outline"
-                size={16}
-                color={mode === 'separate' ? '#FFFFFF' : COLORS.accent}
-              />
-              <Text style={[styles.modeTabText, mode === 'separate' && styles.modeTabTextActive]}>
-                Tách Giọng AI
-              </Text>
-            </Pressable>
-          </View>
-
-          {/* CHẾ ĐỘ THU ÂM TRỰC TIẾP */}
-          {mode === 'record' ? (
-            <RecorderStudio
-              initialBeat={beat}
-              onBeatChange={setBeat}
-              onSendToStudio={handleRecordingReady}
-            />
-          ) : null}
-
-          {/* CHẾ ĐỘ TÁCH GIỌNG / BEAT AI */}
-          {mode === 'separate' ? (
-            <VocalSeparatorPanel
-              serverUrl={serverUrl}
-              aiCapabilities={aiCapabilities}
-              onUseVocal={handleSeparatedVocal}
-              onUseBeatForRecord={handleSeparatedBeat}
-            />
-          ) : null}
-
-          {/* CHẾ ĐỘ SỬA 1 FILE / GHÉP GIỌNG + BEAT */}
-          {isEditorMode ? (
-            <>
-              <View style={styles.section}>
-                <Text style={styles.sectionTitle}>1. Chọn bản thu của bạn</Text>
-                <MediaPickerCard
-                  title={
-                    mode === 'mix'
-                      ? 'File Giọng hát (Video hoặc Ghi âm)'
-                      : 'Video quay hát hoặc File ghi âm'
-                  }
-                  subtitle="Hỗ trợ MP4, MOV, M4A, MP3, WAV, WEBM... Giữ nguyên độ nét video gốc."
+            {/* TAB 1: STUDIO (Progressive Disclosure) */}
+            {activeTab === 'studio' ? (
+              <>
+                <WaveformView
                   media={media}
-                  acceptMode="video-or-audio"
-                  onSelect={setMedia}
-                  onClear={() => setMedia(null)}
+                  peaks={waveformPeaks}
+                  durationSec={media?.durationSec || 0}
+                  playProgress={playProgress}
+                  currentTimeSec={activeStatus.currentTime || 0}
+                  previewStartSec={previewStart}
+                  hasPreview={Boolean(previewResult)}
+                  previewMode={previewMode}
+                  isPlaying={isPlaying}
+                  onSwitchPreviewMode={handleSwitchPreviewMode}
+                  onScrubRatio={handleScrubRatio}
+                  onPickMedia={handlePickMedia}
+                  onGoRecord={() => setActiveTab('record')}
+                  onClearMedia={() => setMedia(null)}
                 />
 
-                {mode === 'mix' ? (
-                  <>
-                    <MediaPickerCard
-                      title="File Beat Karaoke (Nhạc nền)"
-                      subtitle="Dùng khi bạn đeo tai nghe nghe nhạc rồi thu riêng giọng hát."
-                      media={beat}
-                      acceptMode="audio-only"
-                      accentColor={COLORS.cyan}
-                      onSelect={setBeat}
-                      onClear={() => setBeat(null)}
+                {/* Core Transport Row (all >= 44x44pt, gap: 12pt) */}
+                <View style={styles.transportRow}>
+                  <Pressable
+                    onPress={handleTogglePlay}
+                    disabled={!media || previewLoading}
+                    accessibilityLabel={isPlaying ? 'Tạm dừng' : 'Phát nghe thử'}
+                    style={({ pressed }) => [
+                      styles.playCircle48,
+                      (!media || previewLoading) && styles.disabledBtn,
+                      pressed && { opacity: 0.8 },
+                    ]}
+                  >
+                    <Ionicons
+                      name={isPlaying ? 'pause' : 'play'}
+                      size={22}
+                      color="#FFFFFF"
+                      style={!isPlaying ? { marginLeft: 2 } : undefined}
                     />
+                  </Pressable>
 
-                    {beat ? (
-                      <View style={styles.mixCard}>
-                        <Text style={styles.subCardTitle}>Căn nhịp & Cân bằng Giọng / Beat</Text>
-                        <StudioSlider
-                          label="Căn trễ giọng (Sync ms)"
-                          hint="Tăng (+) nếu giọng sớm hơn nhạc, giảm (−) nếu giọng trễ hơn nhạc"
-                          value={params.syncMs}
-                          min={-1500}
-                          max={1500}
-                          step={10}
-                          unit=" ms"
-                          accentColor={COLORS.cyan}
-                          onChange={(v) => updateParam('syncMs', v)}
-                        />
-                        <StudioSlider
-                          label="Âm lượng Giọng hát"
-                          value={params.vocalGain}
-                          min={20}
-                          max={180}
-                          step={2}
-                          unit="%"
-                          accentColor={COLORS.primaryLight}
-                          onChange={(v) => updateParam('vocalGain', v)}
-                        />
-                        <StudioSlider
-                          label="Âm lượng Beat nhạc"
-                          value={params.beatGain}
-                          min={20}
-                          max={150}
-                          step={2}
-                          unit="%"
-                          accentColor={COLORS.cyan}
-                          onChange={(v) => updateParam('beatGain', v)}
-                        />
-                      </View>
-                    ) : null}
-                  </>
+                  <Pressable
+                    onPress={handlePreview}
+                    disabled={!media || previewLoading}
+                    style={({ pressed }) => [
+                      styles.previewActionBtn,
+                      (!media || previewLoading) && styles.disabledBtn,
+                      pressed && { opacity: 0.8 },
+                    ]}
+                  >
+                    {previewLoading ? (
+                      <ActivityIndicator size="small" color={COLORS.accent} />
+                    ) : (
+                      <Ionicons name="headset-outline" size={18} color={COLORS.accent} />
+                    )}
+                    <Text style={styles.previewActionText}>
+                      {previewLoading ? 'Đang xử lý...' : 'Nghe thử 15s'}
+                    </Text>
+                  </Pressable>
+
+                  <Pressable
+                    onPress={() => setActiveTab('record')}
+                    accessibilityLabel="Thu âm trực tiếp"
+                    style={({ pressed }) => [styles.transportIconBtn, pressed && { opacity: 0.75 }]}
+                  >
+                    <Ionicons name="mic-outline" size={21} color={COLORS.recordRed} />
+                  </Pressable>
+
+                  <Pressable
+                    onPress={handlePickMedia}
+                    accessibilityLabel="Đổi file video hoặc ghi âm"
+                    style={({ pressed }) => [styles.transportIconBtn, pressed && { opacity: 0.75 }]}
+                  >
+                    <Ionicons name="folder-open-outline" size={20} color={COLORS.label} />
+                  </Pressable>
+                </View>
+
+                {errorMsg ? (
+                  <View style={styles.errorBox}>
+                    <Ionicons name="alert-circle-outline" size={18} color={COLORS.dangerText} />
+                    <Text style={styles.errorText}>{errorMsg}</Text>
+                  </View>
                 ) : null}
-              </View>
 
-              <View style={styles.section}>
-                <Text style={styles.sectionTitle}>2. Chọn Preset Phòng Thu (1 chạm)</Text>
+                {/* Presets */}
+                <Text style={styles.sectionLabel}>PRESET</Text>
                 <ScrollView
                   horizontal
                   showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={styles.presetScroll}
+                  contentContainerStyle={styles.presetRow}
                 >
                   {PRESETS.map((preset) => (
                     <PresetCard
@@ -519,372 +566,239 @@ export function StudioScreen() {
                     />
                   ))}
                 </ScrollView>
-              </View>
 
-              <View style={styles.section}>
-                <Pressable
-                  onPress={() => setShowAdvanced((v) => !v)}
-                  style={styles.sectionToggle}
-                >
-                  <Text style={styles.sectionTitle}>3. Tinh chỉnh âm thanh phòng thu</Text>
-                  <Ionicons
-                    name={showAdvanced ? 'chevron-up' : 'chevron-down'}
-                    size={20}
-                    color={COLORS.textSecondary}
-                  />
-                </Pressable>
-
-                {showAdvanced ? (
-                  <View style={styles.controlsCard}>
-                    <StudioSlider
-                      label="Khử ồn & Lọc ù nền (Deep Denoise)"
-                      hint="Giảm tiếng quạt, điều hòa, tiếng xì phòng ngủ"
-                      value={params.denoise}
-                      min={0}
-                      max={100}
-                      step={5}
-                      unit="%"
-                      accentColor={COLORS.cyan}
-                      onChange={(v) => updateParam('denoise', v)}
-                    />
-                    <StudioSlider
-                      label="Khử vang phòng sâu (Deep De-reverb)"
-                      hint="Cắt âm dội phòng kín & ép nhỏ tiếng vang thừa giữa câu"
-                      value={params.dereverb}
-                      min={0}
-                      max={100}
-                      step={5}
-                      unit="%"
-                      accentColor="#2DD4BF"
-                      onChange={(v) => updateParam('dereverb', v)}
-                    />
-                    <StudioSlider
-                      label="Độ ấm giọng (Bass / Warmth)"
-                      hint="Tăng độ dày, trầm ấm cho giọng thu điện thoại mỏng"
-                      value={params.warmth}
-                      min={-100}
-                      max={100}
-                      step={5}
-                      unit="%"
-                      accentColor="#F472B6"
-                      onChange={(v) => updateParam('warmth', v)}
-                    />
-                    <StudioSlider
-                      label="Độ sáng & Thoáng (Air / Presence)"
-                      hint="Giúp giọng trong trẻo, rõ chữ như mic condenser"
-                      value={params.brightness}
-                      min={-100}
-                      max={100}
-                      step={5}
-                      unit="%"
-                      accentColor="#FBBF24"
-                      onChange={(v) => updateParam('brightness', v)}
-                    />
-                    <StudioSlider
-                      label="Nén đều giọng (Compressor)"
-                      hint="Đoạn hát nhỏ vẫn rõ, đoạn cao trào không bị vỡ tiếng"
-                      value={params.compression}
-                      min={0}
-                      max={100}
-                      step={5}
-                      unit="%"
-                      accentColor={activePreset.color}
-                      onChange={(v) => updateParam('compression', v)}
-                    />
-                    <StudioSlider
-                      label="Độ vang (Studio Reverb)"
-                      value={params.reverb}
-                      min={0}
-                      max={100}
-                      step={2}
-                      unit="%"
-                      accentColor={COLORS.primaryLight}
-                      onChange={(v) => updateParam('reverb', v)}
-                    />
-                    <StudioSlider
-                      label="Tiếng vọng (Echo / Delay)"
-                      value={params.echo}
-                      min={0}
-                      max={100}
-                      step={2}
-                      unit="%"
-                      accentColor="#34D399"
-                      onChange={(v) => updateParam('echo', v)}
-                    />
-
-                    {mode === 'single' ? (
-                      <View style={styles.switchRow}>
-                        <View style={{ flex: 1, paddingRight: 10 }}>
-                          <Text style={styles.switchLabel}>
-                            Tách giọng trước khi chỉnh (hát chung loa)
-                          </Text>
-                          <Text style={styles.switchHint}>
-                            {aiCapabilities?.vocalSeparation === 'demucs'
-                              ? 'Dùng AI Demucs tách riêng giọng để xử lý cực sạch.'
-                              : 'Dùng Smart DSP tách giọng giữa & nhạc nền trước khi chỉnh.'}
-                          </Text>
-                        </View>
-                        <Switch
-                          value={params.isolateVocal}
-                          onValueChange={(v) => updateParam('isolateVocal', v)}
-                          trackColor={{ false: '#2A334E', true: COLORS.accent }}
-                          thumbColor="#FFFFFF"
-                        />
-                      </View>
-                    ) : null}
-
-                    <View style={styles.switchRow}>
-                      <View style={{ flex: 1, paddingRight: 10 }}>
-                        <Text style={styles.switchLabel}>
-                          Phục hồi vỡ tiếng (De-clip / De-click)
-                        </Text>
-                        <Text style={styles.switchHint}>
-                          Giảm rè và tiếng lép bép khi hát cao trào gần mic
-                        </Text>
-                      </View>
-                      <Switch
-                        value={params.declip}
-                        onValueChange={(v) => updateParam('declip', v)}
-                        trackColor={{ false: '#2A334E', true: COLORS.cyan }}
-                        thumbColor="#FFFFFF"
-                      />
-                    </View>
-
-                    <View style={styles.switchRow}>
-                      <View style={{ flex: 1, paddingRight: 10 }}>
-                        <Text style={styles.switchLabel}>Giảm tiếng xì / chói ("s", "x")</Text>
-                        <Text style={styles.switchHint}>
-                          De-esser làm mượt âm cao khi để mic gần
-                        </Text>
-                      </View>
-                      <Switch
-                        value={params.deess}
-                        onValueChange={(v) => updateParam('deess', v)}
-                        trackColor={{ false: '#2A334E', true: COLORS.primary }}
-                        thumbColor="#FFFFFF"
-                      />
-                    </View>
-
-                    <View style={[styles.switchRow, { borderBottomWidth: 0, paddingBottom: 0 }]}>
-                      <View style={{ flex: 1, paddingRight: 10 }}>
-                        <Text style={styles.switchLabel}>
-                          Chuẩn âm lượng mạng xã hội (-14 LUFS)
-                        </Text>
-                        <Text style={styles.switchHint}>
-                          Tối ưu đăng TikTok, Facebook Reels, YouTube
-                        </Text>
-                      </View>
-                      <Switch
-                        value={params.loudnorm}
-                        onValueChange={(v) => updateParam('loudnorm', v)}
-                        trackColor={{ false: '#2A334E', true: COLORS.success }}
-                        thumbColor="#FFFFFF"
-                      />
-                    </View>
-
-                    <View style={styles.trimBox}>
-                      <Text style={styles.trimTitle}>Cắt đoạn nhanh (tuỳ chọn, tính bằng giây)</Text>
-                      <View style={styles.trimRow}>
-                        <View style={styles.trimField}>
-                          <Text style={styles.trimLabel}>Bắt đầu (giây)</Text>
-                          <TextInput
-                            value={trimStartText}
-                            onChangeText={setTrimStartText}
-                            keyboardType="decimal-pad"
-                            placeholder="0"
-                            placeholderTextColor={COLORS.textMuted}
-                            style={styles.trimInput}
-                          />
-                        </View>
-                        <View style={styles.trimField}>
-                          <Text style={styles.trimLabel}>Kết thúc (0 = hết bài)</Text>
-                          <TextInput
-                            value={trimEndText}
-                            onChangeText={setTrimEndText}
-                            keyboardType="decimal-pad"
-                            placeholder="0"
-                            placeholderTextColor={COLORS.textMuted}
-                            style={styles.trimInput}
-                          />
-                        </View>
-                      </View>
-                    </View>
-                  </View>
-                ) : null}
-              </View>
-
-              {errorMsg ? (
-                <View style={styles.errorBox}>
-                  <Ionicons name="alert-circle" size={18} color={COLORS.danger} />
-                  <Text style={styles.errorText}>{errorMsg}</Text>
-                </View>
-              ) : null}
-
-              <View style={styles.section}>
-                <Text style={styles.sectionTitle}>4. Nghe thử 15 giây (Trước / Sau)</Text>
-                <View style={styles.previewCard}>
+                {/* Core Vocal Controls ONLY (Progressive Disclosure) */}
+                <Text style={styles.sectionLabel}>ĐIỀU KHIỂN CHÍNH</Text>
+                <View style={styles.coreCard}>
                   <StudioSlider
-                    label="Vị trí bắt đầu nghe thử"
-                    hint="Kéo tới đoạn điệp khúc để nghe rõ sự khác biệt"
-                    value={previewStart}
-                    min={0}
-                    max={Math.max(30, Math.floor((media?.durationSec || 180) - 5))}
-                    step={5}
-                    unit="s"
-                    accentColor={COLORS.cyan}
-                    onChange={setPreviewStart}
+                    label="Âm lượng (Volume)"
+                    value={params.vocalGain}
+                    min={20}
+                    max={180}
+                    step={2}
+                    formatValue={formatVolumeDb}
+                    onChange={(v) => updateParam('vocalGain', v)}
+                    onChangeComplete={commitPendingHistory}
                   />
-
-                  <Pressable
-                    onPress={handlePreview}
-                    disabled={previewLoading || !media}
-                    style={({ pressed }) => [
-                      styles.previewBtn,
-                      (!media || previewLoading) && { opacity: 0.6 },
-                      pressed && { opacity: 0.85 },
-                    ]}
-                  >
-                    {previewLoading ? (
-                      <ActivityIndicator size="small" color="#FFFFFF" />
-                    ) : (
-                      <Ionicons name="headset-outline" size={18} color="#FFFFFF" />
-                    )}
-                    <Text style={styles.previewBtnText}>
-                      {previewLoading
-                        ? 'Đang xử lý đoạn nghe thử...'
-                        : 'Tạo bản nghe thử 15 giây'}
-                    </Text>
-                  </Pressable>
-
-                  {previewResult ? (
-                    <BeforeAfterPlayer
-                      beforeUrl={previewResult.beforeUrl}
-                      afterUrl={previewResult.afterUrl}
-                      previewStart={previewResult.previewStart}
-                      previewDuration={previewResult.previewDuration}
-                    />
-                  ) : null}
+                  <View style={styles.divider} />
+                  <StudioSlider
+                    label="Pitch / Tone"
+                    hint="Đổi tone giữ nguyên âm sắc tự nhiên"
+                    value={params.pitchSemitones}
+                    min={-6}
+                    max={6}
+                    step={0.5}
+                    formatValue={formatPitch}
+                    onChange={(v) => updateParam('pitchSemitones', v)}
+                    onChangeComplete={commitPendingHistory}
+                  />
+                  <View style={styles.divider} />
+                  <StudioSlider
+                    label="Độ vang (Reverb)"
+                    value={params.reverb}
+                    min={0}
+                    max={100}
+                    step={2}
+                    unit="%"
+                    onChange={(v) => updateParam('reverb', v)}
+                    onChangeComplete={commitPendingHistory}
+                  />
                 </View>
-              </View>
 
-              <View style={styles.section}>
-                <Text style={styles.sectionTitle}>5. Xuất bản Studio hoàn chỉnh</Text>
-                <View style={styles.exportCard}>
-                  <Text style={styles.formatLabel}>Chọn định dạng xuất:</Text>
-                  <View style={styles.formatRow}>
-                    {media?.isVideo ? (
-                      <Pressable
-                        onPress={() => setOutputFormat('mp4')}
-                        style={[
-                          styles.formatChip,
-                          outputFormat === 'mp4' && styles.formatChipActive,
-                        ]}
-                      >
-                        <Ionicons
-                          name="videocam-outline"
-                          size={15}
-                          color={outputFormat === 'mp4' ? '#FFFFFF' : COLORS.textSecondary}
-                        />
-                        <Text
-                          style={[
-                            styles.formatChipText,
-                            outputFormat === 'mp4' && styles.formatChipTextActive,
-                          ]}
-                        >
-                          MP4 Video
-                        </Text>
-                      </Pressable>
-                    ) : null}
-
+                {/* Deep Controls Entry Pills (open translucent Bottom Sheet) */}
+                <Text style={styles.sectionLabel}>TINH CHỈNH CHUYÊN SÂU</Text>
+                <View style={styles.sheetEntryRow}>
+                  {(
+                    [
+                      { id: 'eq', label: 'EQ & Sạch', icon: 'options-outline' },
+                      { id: 'space', label: 'Không gian', icon: 'pulse-outline' },
+                      { id: 'beat', label: beat ? 'Beat (Đã gắn)' : 'Beat & Cắt', icon: 'layers-outline' },
+                    ] as const
+                  ).map((item) => (
                     <Pressable
-                      onPress={() => setOutputFormat('mp3')}
-                      style={[
-                        styles.formatChip,
-                        outputFormat === 'mp3' && styles.formatChipActive,
+                      key={item.id}
+                      onPress={() => openDeepSheet(item.id)}
+                      style={({ pressed }) => [
+                        styles.sheetEntryBtn,
+                        item.id === 'beat' && beat && styles.sheetEntryBtnActive,
+                        pressed && { opacity: 0.78 },
                       ]}
                     >
                       <Ionicons
-                        name="musical-note-outline"
-                        size={15}
-                        color={outputFormat === 'mp3' ? '#FFFFFF' : COLORS.textSecondary}
+                        name={item.icon}
+                        size={18}
+                        color={item.id === 'beat' && beat ? COLORS.accent : COLORS.label}
                       />
-                      <Text
-                        style={[
-                          styles.formatChipText,
-                          outputFormat === 'mp3' && styles.formatChipTextActive,
-                        ]}
-                      >
-                        MP3 320k
-                      </Text>
+                      <Text style={styles.sheetEntryText}>{item.label}</Text>
                     </Pressable>
-
-                    <Pressable
-                      onPress={() => setOutputFormat('wav')}
-                      style={[
-                        styles.formatChip,
-                        outputFormat === 'wav' && styles.formatChipActive,
-                      ]}
-                    >
-                      <Ionicons
-                        name="disc-outline"
-                        size={15}
-                        color={outputFormat === 'wav' ? '#FFFFFF' : COLORS.textSecondary}
-                      />
-                      <Text
-                        style={[
-                          styles.formatChipText,
-                          outputFormat === 'wav' && styles.formatChipTextActive,
-                        ]}
-                      >
-                        WAV Studio
-                      </Text>
-                    </Pressable>
-                  </View>
-
-                  <Pressable
-                    onPress={handleRender}
-                    disabled={renderLoading || !media}
-                    style={({ pressed }) => [
-                      styles.renderBtn,
-                      (!media || renderLoading) && { opacity: 0.6 },
-                      pressed && { opacity: 0.88 },
-                    ]}
-                  >
-                    {renderLoading ? (
-                      <ActivityIndicator size="small" color="#FFFFFF" />
-                    ) : (
-                      <Ionicons name="sparkles" size={19} color="#FFFFFF" />
-                    )}
-                    <Text style={styles.renderBtnText}>
-                      {renderLoading
-                        ? 'Đang tối ưu âm thanh chuẩn Studio...'
-                        : `Xuất ${
-                            media?.isVideo && outputFormat === 'mp4'
-                              ? 'Video MP4'
-                              : outputFormat.toUpperCase()
-                          } Chuẩn Studio`}
-                    </Text>
-                  </Pressable>
-
-                  {renderResult ? <ResultPlayerCard result={renderResult} /> : null}
+                  ))}
                 </View>
-              </View>
-            </>
-          ) : null}
+              </>
+            ) : null}
 
-          <Text style={styles.footer}>
-            Vocal Studio {APP_VERSION} • Deep De-reverb • Tách Giọng AI • Thu Âm & Cập nhật APK trực tiếp
-          </Text>
-        </View>
-      </ScrollView>
+            {/* TAB 2: RECORD */}
+            {activeTab === 'record' ? (
+              <RecorderStudio
+                initialBeat={beat}
+                onBeatChange={setBeat}
+                onSendToStudio={handleRecordingReady}
+              />
+            ) : null}
 
-      <ServerModal
-        visible={serverModalOpen}
-        serverUrl={serverUrl}
-        onClose={() => setServerModalOpen(false)}
-        onSave={handleSaveServer}
+            {/* TAB 3: SEPARATE */}
+            {activeTab === 'separate' ? (
+              <VocalSeparatorPanel
+                serverUrl={serverUrl}
+                aiCapabilities={aiCapabilities}
+                onUseVocal={handleSeparatedVocal}
+                onUseBeatForRecord={handleSeparatedBeat}
+              />
+            ) : null}
+
+            {/* TAB 4: SETTINGS */}
+            {activeTab === 'settings' ? (
+              <SettingsPanel
+                serverUrl={serverUrl}
+                serverOnline={serverOnline}
+                aiCapabilities={aiCapabilities}
+                releaseInfo={releaseInfo}
+                onSaveServer={handleSaveServer}
+                onReleaseUpdated={setReleaseInfo}
+              />
+            ) : null}
+          </View>
+        </ScrollView>
+
+        {/* TRANSLUCENT TOP TOOLBAR (Apple HIG Glass) */}
+        <GlassSurface
+          intensity={70}
+          style={[styles.topToolbar, { height: topToolbarHeight }]}
+          contentStyle={styles.topToolbarContent}
+        >
+          <View style={styles.brandGroup}>
+            <Text style={styles.brandTitle}>Vocal Studio</Text>
+            <View style={styles.verPill}>
+              <Text style={styles.verPillText}>{APP_VERSION}</Text>
+            </View>
+          </View>
+
+          <View style={styles.toolbarActions}>
+            <Pressable
+              onPress={handleUndo}
+              disabled={!canUndo}
+              accessibilityLabel="Hoàn tác"
+              style={({ pressed }) => [
+                styles.toolbarIconBtn,
+                !canUndo && styles.disabledIcon,
+                pressed && { opacity: 0.7 },
+              ]}
+            >
+              <Ionicons name="arrow-undo-outline" size={20} color={COLORS.label} />
+            </Pressable>
+
+            <Pressable
+              onPress={handleRedo}
+              disabled={!canRedo}
+              accessibilityLabel="Làm lại"
+              style={({ pressed }) => [
+                styles.toolbarIconBtn,
+                !canRedo && styles.disabledIcon,
+                pressed && { opacity: 0.7 },
+              ]}
+            >
+              <Ionicons name="arrow-redo-outline" size={20} color={COLORS.label} />
+            </Pressable>
+
+            <Pressable
+              onPress={() => setExportOpen(true)}
+              accessibilityLabel="Xuất file Studio"
+              style={({ pressed }) => [
+                styles.exportBtn,
+                pressed && { opacity: 0.85 },
+              ]}
+            >
+              <Ionicons name="share-outline" size={18} color="#FFFFFF" />
+              <Text style={styles.exportText}>Xuất</Text>
+            </Pressable>
+          </View>
+        </GlassSurface>
+
+        {/* TRANSLUCENT BOTTOM TAB BAR (Apple HIG Glass) */}
+        <GlassSurface
+          intensity={75}
+          style={[styles.tabBar, { height: tabBarHeight, paddingBottom: Math.max(insets.bottom, 6) }]}
+          contentStyle={styles.tabBarContent}
+        >
+          {(
+            [
+              { id: 'studio', label: 'Studio', icon: 'options-outline', activeIcon: 'options' },
+              { id: 'record', label: 'Thu Âm', icon: 'mic-outline', activeIcon: 'mic' },
+              { id: 'separate', label: 'Tách AI', icon: 'git-branch-outline', activeIcon: 'git-branch' },
+              { id: 'settings', label: 'Cài đặt', icon: 'settings-outline', activeIcon: 'settings' },
+            ] as const
+          ).map((tab) => {
+            const active = activeTab === tab.id;
+            const showDot = tab.id === 'settings' && releaseInfo?.hasUpdate;
+            return (
+              <Pressable
+                key={tab.id}
+                onPress={() => setActiveTab(tab.id)}
+                style={styles.tabItem}
+              >
+                <View style={styles.tabIconWrap}>
+                  <Ionicons
+                    name={active ? tab.activeIcon : tab.icon}
+                    size={22}
+                    color={active ? COLORS.accent : COLORS.labelTertiary}
+                  />
+                  {showDot ? <View style={styles.tabDot} /> : null}
+                </View>
+                <Text
+                  style={[
+                    styles.tabLabel,
+                    { color: active ? COLORS.accent : COLORS.labelTertiary },
+                  ]}
+                >
+                  {tab.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </GlassSurface>
+      </View>
+
+      {/* Deep Controls Bottom Sheet */}
+      <StudioBottomSheet
+        visible={sheetOpen}
+        section={sheetSection}
+        params={params}
+        beat={beat}
+        trimStartText={trimStartText}
+        trimEndText={trimEndText}
+        aiCapabilities={aiCapabilities}
+        onChangeSection={setSheetSection}
+        onUpdateParam={updateParam}
+        onCommitHistory={commitPendingHistory}
+        onSelectBeat={setBeat}
+        onTrimStartChange={setTrimStartText}
+        onTrimEndChange={setTrimEndText}
+        onClose={() => setSheetOpen(false)}
       />
 
+      {/* Export Bottom Sheet */}
+      <ExportSheet
+        visible={exportOpen}
+        media={media}
+        outputFormat={outputFormat}
+        rendering={renderLoading}
+        renderResult={renderResult}
+        errorMsg={errorMsg}
+        onSelectFormat={setOutputFormat}
+        onRender={handleRender}
+        onClose={() => setExportOpen(false)}
+      />
+
+      {/* Direct In-App Update Modal */}
       <UpdateModal
         visible={updateModalOpen}
         initialRelease={releaseInfo}
@@ -900,394 +814,293 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: COLORS.bg,
   },
+  root: {
+    flex: 1,
+    position: 'relative',
+    backgroundColor: COLORS.bg,
+  },
   scroll: {
     flex: 1,
   },
   scrollContent: {
     paddingHorizontal: 16,
-    paddingTop: Platform.OS === 'web' ? 20 : 10,
-    paddingBottom: 42,
     alignItems: 'center',
   },
   innerContainer: {
     width: '100%',
-    maxWidth: 780,
+    maxWidth: 720,
   },
-  header: {
+  topToolbar: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: COLORS.hairline,
+    zIndex: 20,
+  },
+  topToolbarContent: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 12,
-    flexWrap: 'wrap',
-    gap: 10,
+    paddingHorizontal: 16,
+    maxWidth: 752,
+    width: '100%',
+    alignSelf: 'center',
   },
-  brandRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 11,
-  },
-  logoBox: {
-    width: 44,
-    height: 44,
-    borderRadius: 14,
-    backgroundColor: COLORS.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  titleLine: {
+  brandGroup: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
   },
-  appTitle: {
-    color: COLORS.text,
-    fontSize: 21,
-    fontWeight: '800',
-    letterSpacing: 0.2,
+  brandTitle: {
+    ...TYPE.headline,
+    color: COLORS.label,
+    fontWeight: '700',
   },
-  versionBadge: {
-    backgroundColor: 'rgba(139, 92, 246, 0.22)',
-    borderWidth: 1,
-    borderColor: 'rgba(167, 139, 250, 0.5)',
+  verPill: {
     paddingHorizontal: 7,
-    paddingVertical: 1.5,
-    borderRadius: 99,
-  },
-  versionText: {
-    color: COLORS.primaryLight,
-    fontSize: 11,
-    fontWeight: '800',
-  },
-  appTagline: {
-    color: COLORS.textSecondary,
-    fontSize: 12,
-    marginTop: 1,
-  },
-  headerActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-  },
-  updatePill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
+    paddingVertical: 2,
+    borderRadius: 6,
     backgroundColor: COLORS.surfaceElevated,
-    borderWidth: 1,
-    borderColor: COLORS.borderStrong,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    borderRadius: 99,
+    ...SQUIRCLE,
   },
-  updatePillActive: {
-    borderColor: 'rgba(34, 197, 94, 0.5)',
-    backgroundColor: 'rgba(34, 197, 94, 0.14)',
+  verPillText: {
+    ...TYPE.micro,
+    ...TYPE.mono,
+    color: COLORS.labelSecondary,
   },
-  updatePillText: {
-    color: COLORS.text,
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  updateDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 3.5,
-    backgroundColor: COLORS.success,
-  },
-  serverPill: {
+  toolbarActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    backgroundColor: COLORS.surfaceElevated,
-    borderWidth: 1,
-    borderColor: COLORS.borderStrong,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    borderRadius: 99,
+    gap: TOUCH.gap,
   },
-  serverOnline: {
-    borderColor: 'rgba(34, 197, 94, 0.45)',
-    backgroundColor: 'rgba(34, 197, 94, 0.1)',
-  },
-  serverOffline: {
-    borderColor: 'rgba(239, 68, 68, 0.45)',
-    backgroundColor: 'rgba(239, 68, 68, 0.1)',
-  },
-  statusDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-  },
-  serverPillText: {
-    color: COLORS.text,
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  updateBanner: {
-    flexDirection: 'row',
+  toolbarIconBtn: {
+    width: TOUCH.minSize,
+    height: TOUCH.minSize,
+    borderRadius: RADIUS.control,
+    backgroundColor: 'rgba(255, 255, 255, 0.06)',
     alignItems: 'center',
-    gap: 9,
-    backgroundColor: 'rgba(34, 197, 94, 0.14)',
-    borderWidth: 1,
-    borderColor: 'rgba(34, 197, 94, 0.45)',
-    padding: 11,
-    borderRadius: 12,
-    marginBottom: 12,
+    justifyContent: 'center',
+    ...SQUIRCLE,
   },
-  updateBannerText: {
-    flex: 1,
-    color: '#BBF7D0',
-    fontSize: 12.5,
-    lineHeight: 17,
+  disabledIcon: {
+    opacity: 0.32,
   },
-  offlineBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 9,
-    backgroundColor: 'rgba(245, 158, 11, 0.14)',
-    borderWidth: 1,
-    borderColor: 'rgba(245, 158, 11, 0.4)',
-    padding: 12,
-    borderRadius: 12,
-    marginBottom: 12,
+  disabledBtn: {
+    opacity: 0.45,
   },
-  offlineBannerText: {
-    flex: 1,
-    color: '#FDE68A',
-    fontSize: 12.5,
-    lineHeight: 18,
-  },
-  modeGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    backgroundColor: COLORS.surface,
-    borderRadius: 13,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    padding: 4,
-    marginBottom: 16,
-    gap: 5,
-  },
-  modeTab: {
-    flexGrow: 1,
-    flexBasis: '46%',
+  exportBtn: {
+    minWidth: TOUCH.minSize,
+    minHeight: TOUCH.minSize,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    paddingVertical: 10,
-    paddingHorizontal: 8,
-    borderRadius: 9,
+    paddingHorizontal: 14,
+    borderRadius: RADIUS.control,
+    backgroundColor: COLORS.accentFill,
+    ...SQUIRCLE,
   },
-  modeTabActive: {
-    backgroundColor: COLORS.primary,
-  },
-  modeTabRecordActive: {
-    backgroundColor: '#E11D48',
-  },
-  modeTabSepActive: {
-    backgroundColor: '#DB2777',
-  },
-  modeTabText: {
-    color: COLORS.textSecondary,
-    fontSize: 12.5,
-    fontWeight: '600',
-  },
-  modeTabTextActive: {
+  exportText: {
+    ...TYPE.subheadline,
     color: '#FFFFFF',
-    fontWeight: '700',
-  },
-  section: {
-    marginBottom: 18,
-  },
-  sectionToggle: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  sectionTitle: {
-    color: COLORS.text,
-    fontSize: 15.5,
-    fontWeight: '700',
-    marginBottom: 10,
-  },
-  mixCard: {
-    backgroundColor: COLORS.surfaceElevated,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: 'rgba(56, 189, 248, 0.3)',
-    padding: 14,
-    marginTop: 2,
-  },
-  subCardTitle: {
-    color: COLORS.cyan,
-    fontSize: 13.5,
-    fontWeight: '700',
-    marginBottom: 12,
-  },
-  presetScroll: {
-    paddingVertical: 2,
-  },
-  controlsCard: {
-    backgroundColor: COLORS.surfaceElevated,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    padding: 14,
-  },
-  switchRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 10,
-    borderTopWidth: 1,
-    borderTopColor: COLORS.border,
-  },
-  switchLabel: {
-    color: COLORS.text,
-    fontSize: 13.5,
     fontWeight: '600',
   },
-  switchHint: {
-    color: COLORS.textMuted,
-    fontSize: 11.5,
-    marginTop: 2,
-  },
-  trimBox: {
-    marginTop: 14,
-    paddingTop: 12,
-    borderTopWidth: 1,
-    borderTopColor: COLORS.border,
-  },
-  trimTitle: {
-    color: COLORS.textSecondary,
-    fontSize: 12.5,
-    fontWeight: '600',
-    marginBottom: 8,
-  },
-  trimRow: {
+  updateBanner: {
+    minHeight: TOUCH.minSize,
     flexDirection: 'row',
+    alignItems: 'center',
     gap: 10,
+    backgroundColor: COLORS.accentSoft,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.accentBorder,
+    borderRadius: RADIUS.card,
+    paddingHorizontal: 14,
+    marginBottom: 12,
+    ...SQUIRCLE,
   },
-  trimField: {
+  updateBannerText: {
+    ...TYPE.footnote,
+    color: COLORS.label,
     flex: 1,
   },
-  trimLabel: {
-    color: COLORS.textMuted,
-    fontSize: 11.5,
-    marginBottom: 4,
+  monoBold: {
+    ...TYPE.mono,
+    fontWeight: '700',
+    color: COLORS.accent,
   },
-  trimInput: {
-    backgroundColor: '#0E1220',
-    borderWidth: 1,
-    borderColor: COLORS.borderStrong,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    color: COLORS.text,
-    fontSize: 13.5,
+  offlineBanner: {
+    minHeight: TOUCH.minSize,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: COLORS.warningSoft,
+    borderRadius: RADIUS.card,
+    paddingHorizontal: 14,
+    marginBottom: 12,
+    ...SQUIRCLE,
+  },
+  offlineBannerText: {
+    ...TYPE.footnote,
+    color: '#FFE57F',
+    flex: 1,
+  },
+  transportRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: TOUCH.gap,
+    marginTop: 14,
+    marginBottom: 20,
+  },
+  playCircle48: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: COLORS.accentFill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  previewActionBtn: {
+    flex: 1,
+    minHeight: TOUCH.minSize,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingHorizontal: 14,
+    borderRadius: RADIUS.control,
+    backgroundColor: COLORS.surface,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.hairlineStrong,
+    ...SQUIRCLE,
+  },
+  previewActionText: {
+    ...TYPE.subheadline,
+    color: COLORS.label,
+    fontWeight: '600',
+  },
+  transportIconBtn: {
+    width: TOUCH.minSize,
+    height: TOUCH.minSize,
+    borderRadius: RADIUS.control,
+    backgroundColor: COLORS.surface,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.hairline,
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...SQUIRCLE,
   },
   errorBox: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: 'rgba(239, 68, 68, 0.14)',
-    borderWidth: 1,
-    borderColor: 'rgba(239, 68, 68, 0.4)',
     padding: 12,
-    borderRadius: 12,
-    marginBottom: 16,
+    borderRadius: RADIUS.control,
+    backgroundColor: COLORS.recordRedSoft,
+    marginBottom: 14,
+    ...SQUIRCLE,
   },
   errorText: {
+    ...TYPE.footnote,
+    color: '#FFB4AE',
     flex: 1,
-    color: '#FCA5A5',
-    fontSize: 12.5,
-    lineHeight: 18,
   },
-  previewCard: {
-    backgroundColor: COLORS.surfaceElevated,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    padding: 14,
-  },
-  previewBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    backgroundColor: '#0284C7',
-    paddingVertical: 12,
-    borderRadius: 12,
-  },
-  previewBtnText: {
-    color: '#FFFFFF',
-    fontSize: 13.5,
-    fontWeight: '700',
-  },
-  exportCard: {
-    backgroundColor: COLORS.surfaceElevated,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    padding: 14,
-  },
-  formatLabel: {
-    color: COLORS.textSecondary,
-    fontSize: 12.5,
+  sectionLabel: {
+    ...TYPE.caption,
+    color: COLORS.labelTertiary,
     fontWeight: '600',
+    letterSpacing: 0.6,
     marginBottom: 8,
+    marginLeft: 2,
   },
-  formatRow: {
-    flexDirection: 'row',
-    gap: 8,
-    marginBottom: 14,
-    flexWrap: 'wrap',
+  presetRow: {
+    paddingBottom: 18,
   },
-  formatChip: {
-    flex: 1,
-    minWidth: 96,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 9,
-    borderRadius: 10,
+  coreCard: {
     backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.borderStrong,
+    borderRadius: RADIUS.card,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.hairline,
+    padding: 14,
+    marginBottom: 18,
+    ...SQUIRCLE,
   },
-  formatChipActive: {
-    backgroundColor: 'rgba(139, 92, 246, 0.28)',
-    borderColor: COLORS.primaryLight,
+  divider: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: COLORS.hairline,
+    marginVertical: 8,
   },
-  formatChipText: {
-    color: COLORS.textSecondary,
-    fontSize: 12.5,
-    fontWeight: '600',
+  sheetEntryRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: TOUCH.gap,
   },
-  formatChipTextActive: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-  },
-  renderBtn: {
+  sheetEntryBtn: {
+    flexGrow: 1,
+    minWidth: 100,
+    minHeight: TOUCH.minSize,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    backgroundColor: COLORS.primary,
-    paddingVertical: 14,
-    borderRadius: 12,
+    paddingHorizontal: 12,
+    borderRadius: RADIUS.control,
+    backgroundColor: COLORS.surface,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.hairline,
+    ...SQUIRCLE,
   },
-  renderBtnText: {
-    color: '#FFFFFF',
-    fontSize: 14.5,
-    fontWeight: '800',
+  sheetEntryBtnActive: {
+    borderColor: COLORS.accentBorder,
+    backgroundColor: COLORS.accentSoft,
   },
-  footer: {
-    color: COLORS.textMuted,
-    fontSize: 11.5,
-    textAlign: 'center',
-    marginTop: 8,
+  sheetEntryText: {
+    ...TYPE.subheadline,
+    color: COLORS.label,
+    fontWeight: '500',
+  },
+  tabBar: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: COLORS.hairline,
+    zIndex: 20,
+  },
+  tabBarContent: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-around',
+    maxWidth: 720,
+    width: '100%',
+    alignSelf: 'center',
+    paddingHorizontal: 8,
+  },
+  tabItem: {
+    flex: 1,
+    minHeight: TOUCH.minSize,
+    minWidth: TOUCH.minSize,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 3,
+  },
+  tabIconWrap: {
+    position: 'relative',
+  },
+  tabDot: {
+    position: 'absolute',
+    top: -1,
+    right: -4,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: COLORS.accent,
+  },
+  tabLabel: {
+    ...TYPE.micro,
   },
 });
